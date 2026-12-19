@@ -1,0 +1,50 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows-installer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Test backend
+        run: |
+          pip install -r backend/requirements-test.txt
+          python -m pytest backend/tests -q
+
+      - name: Build web UI
+        run: |
+          npm --prefix frontend ci
+          npm --prefix frontend run build
+
+      - name: Bundle backend
+        shell: pwsh
+        run: |
+          pip install pyinstaller
+          Push-Location backend
+          pyinstaller server.py --name astrax-server --onedir --noconfirm --clean --distpath ../build/server --workpath ../build/work --specpath ../build --paths . --collect-submodules uvicorn --collect-submodules app --hidden-import dotenv
+          Pop-Location
+
+      - name: Build and publish installer
+        shell: pwsh
+        working-directory: desktop
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          npm install
+          npm run release

@@ -1,0 +1,16 @@
+**/node_modules/
+**/__pycache__/
+**/.pytest_cache/
+.venv/
+.tools/
+build/
+release/
+frontend/dist/
+frontend/public/vendor/
+frontend/public/assets/visual-catalog.json
+frontend/public/en-US.json
+frontend/*.tsbuildinfo
+backend/.env
+backend/data/
+backend/projects/
+*.spec

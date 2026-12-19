@@ -1,0 +1,390 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; object-src 'none'; frame-src 'none'; worker-src blob:"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sandboxed sketch preview</title>
+    <style>
+      html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #efede7; }
+      body { display: grid; place-items: center; font-family: system-ui, sans-serif; color: #666359; }
+      canvas { display: block; max-width: 100% !important; max-height: 100% !important; object-fit: contain; }
+      #mount { display: contents; }
+      #error { display: none; box-sizing: border-box; max-width: 520px; padding: 24px; line-height: 1.5; white-space: pre-wrap; color: #8a2e25; }
+    </style>
+  </head>
+  <body>
+    <div id="mount"></div>
+    <pre id="error"></pre>
+    <script src="/vendor/p5.min.js"></script>
+    <script src="/runtime/visual-library.js"></script>
+    <script>
+      let runToken = 0;
+      let recorder = null;
+      let recordedChunks = [];
+      let playbackSpeed = 1;
+      let baseFps = 30;
+      let nativeMillis = null;
+      let animationStart = 0;
+      let gifCapture = null;
+      const post = (type, detail = {}) =>
+        window.parent.postMessage({ channel: "p5-brush-preview", type, ...detail }, "*");
+      let brushPromise = null;
+
+      const ensureBrush = () => {
+        if (window.brush) return Promise.resolve();
+        if (!brushPromise) {
+          brushPromise = new Promise((resolve, reject) => {
+            const script = document.createElement("script");
+            script.src = "/vendor/p5.brush.js";
+            script.onload = resolve;
+            script.onerror = () => reject(new Error("Could not load p5.brush."));
+            document.head.appendChild(script);
+          });
+        }
+        return brushPromise;
+      };
+
+      const reportError = (error, repairable = true) => {
+        const message = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+        document.getElementById("error").textContent = message;
+        document.getElementById("error").style.display = "block";
+        post(repairable ? "error" : "record-error", { message });
+      };
+
+      window.addEventListener("error", (event) => reportError(event.error || event.message));
+      window.addEventListener("unhandledrejection", (event) => reportError(event.reason));
+      window.addEventListener("message", (event) => {
+        const data = event.data;
+        if (!data || data.channel !== "p5-brush-run") return;
+
+        if (data.type === "play") {
+          window._p5Instance?.loop();
+          post("playback", { playing: true });
+          return;
+        }
+        if (data.type === "pause") {
+          window._p5Instance?.noLoop();
+          post("playback", { playing: false });
+          return;
+        }
+        if (data.type === "restart") {
+          const sketch = window._p5Instance;
+          sketch?.noLoop();
+          if (sketch) sketch.frameCount = 0;
+          animationStart = nativeMillis?.() || 0;
+          sketch?.redraw();
+          post("playback", { playing: false, frameCount: 0 });
+          return;
+        }
+        if (data.type === "speed") {
+          baseFps = Number(data.fps) || 30;
+          window._p5Instance?.frameRate(baseFps);
+          return;
+        }
+        if (data.type === "tempo") {
+          playbackSpeed = Number(data.speed) || 1;
+          if (data.reset && nativeMillis) animationStart = nativeMillis();
+          window._p5Instance?.frameRate(baseFps);
+          return;
+        }
+        if (data.type === "record") {
+          recordCanvas(Number(data.fps) || 30);
+          return;
+        }
+        if (data.type === "stop-recording") {
+          if (recorder?.state === "recording") recorder.stop();
+          if (gifCapture?.recording) finishGif();
+          return;
+        }
+        if (data.type === "record-gif") {
+          recordGif(Number(data.fps) || 8);
+          return;
+        }
+        if (data.type === "export-full-gif") {
+          const duration = Number(window.__studioLoopSeconds) || 8;
+          recordGif(Number(data.fps) || 8, duration);
+          return;
+        }
+        if (!data || data.channel !== "p5-brush-run" || data.type !== "run" || typeof data.code !== "string") return;
+        const token = ++runToken;
+        const allowBlank = data.allowBlank === true;
+        document.getElementById("error").style.display = "none";
+        document.querySelectorAll("canvas, main, script[data-sketch]").forEach((node) => node.remove());
+
+        const start = () => {
+          if (token !== runToken) return;
+          try {
+            const script = document.createElement("script");
+            script.dataset.sketch = "true";
+            script.textContent = `
+              (() => {
+                ${data.code}
+                window.__studioLoopSeconds =
+                  typeof STUDIO_LOOP_SECONDS === "number" && isFinite(STUDIO_LOOP_SECONDS)
+                    ? STUDIO_LOOP_SECONDS
+                    : 8;
+                const userSetup = setup;
+                const userDraw = draw;
+                let firstFrameRendered = false;
+                let studioFrameCount = 0;
+                window.setup = async function (...args) {
+                  try {
+                    return await userSetup.apply(this, args);
+                  } catch (error) {
+                    reportError(error);
+                    throw error;
+                  }
+                };
+                window.draw = function (...args) {
+                  try {
+                    studioFrameCount =
+                      Math.floor((nativeMillis() - animationStart) * baseFps * playbackSpeed / 1000);
+                    try {
+                      Object.defineProperty(window, "frameCount", {
+                        configurable: true,
+                        value: studioFrameCount,
+                      });
+                    } catch {
+                      this.frameCount = studioFrameCount;
+                    }
+                    const result = userDraw.apply(this, args);
+                    if (!firstFrameRendered) {
+                      firstFrameRendered = true;
+                      requestAnimationFrame(() => {
+                        const visual = auditFirstFrame();
+                        if (!${allowBlank} && (visual.blank || visual.distinctColors < 3)) {
+                          post("error", {
+                            message:
+                              "Visual validation failed: the first frame is blank or nearly uniform " +
+                              "after drawing the requested scene.",
+                          });
+                        } else {
+                          post("ready", {
+                            run: ${token},
+                            playing: window._p5Instance?.isLooping?.() ?? true,
+                          });
+                        }
+                      });
+                    }
+                    return result;
+                  } catch (error) {
+                    reportError(error);
+                    throw error;
+                  }
+                };
+                window.mouseClicked = typeof mouseClicked === "function" ? mouseClicked : undefined;
+              })();
+            `;
+            document.body.appendChild(script);
+            if (!p5.prototype.__legacyCurveShim) {
+              // p5 1.x bezierVertex(x1,y1,x2,y2,x3,y3) / quadraticVertex(cx,cy,x,y) -> p5 2.x single-point calls
+              const nativeBezier = p5.prototype.bezierVertex;
+              const nativeQuad = p5.prototype.quadraticVertex;
+              p5.prototype.bezierVertex = function (...a) {
+                if (a.length === 6) {
+                  nativeBezier.call(this, a[0], a[1]);
+                  nativeBezier.call(this, a[2], a[3]);
+                  return nativeBezier.call(this, a[4], a[5]);
+                }
+                return nativeBezier.apply(this, a);
+              };
+              if (nativeQuad) {
+                p5.prototype.quadraticVertex = function (...a) {
+                  if (a.length === 4) {
+                    nativeQuad.call(this, a[0], a[1]);
+                    return nativeQuad.call(this, a[2], a[3]);
+                  }
+                  return nativeQuad.apply(this, a);
+                };
+              }
+              p5.prototype.__legacyCurveShim = true;
+            }
+            window._p5Instance = new p5();
+            if (!nativeMillis) nativeMillis = window.millis?.bind(window);
+            if (nativeMillis) {
+              animationStart = nativeMillis();
+              const scaledMillis = (...args) => Math.max(0, nativeMillis(...args) - animationStart) * playbackSpeed;
+              Object.defineProperty(window, "millis", { value: scaledMillis, writable: true, configurable: true });
+            }
+          } catch (error) {
+            reportError(error);
+          }
+        };
+
+        if (window._p5Instance && typeof window._p5Instance.remove === "function") {
+          window._p5Instance.remove();
+        }
+        const needsBrush = /\bbrush\s*\./.test(data.code);
+        (needsBrush ? ensureBrush() : Promise.resolve()).then(() => requestAnimationFrame(start)).catch(reportError);
+      });
+
+      function recordCanvas(fps) {
+        const canvas = document.querySelector("canvas");
+        if (!canvas || typeof canvas.captureStream !== "function" || typeof MediaRecorder === "undefined") {
+          reportError(new Error("Video recording is unavailable in this browser."));
+          return;
+        }
+        if (recorder?.state === "recording") recorder.stop();
+        recordedChunks = [];
+        const sketch = window._p5Instance;
+        if (sketch) sketch.frameCount = 0;
+        animationStart = nativeMillis?.() || 0;
+        const stream = canvas.captureStream(fps);
+        const mimeType = [
+          "video/webm;codecs=vp9",
+          "video/webm;codecs=vp8",
+          "video/webm",
+        ].find((candidate) => MediaRecorder.isTypeSupported(candidate));
+        recorder = new MediaRecorder(stream, mimeType ? { mimeType, videoBitsPerSecond: 5_000_000 } : undefined);
+        recorder.ondataavailable = (event) => {
+          if (event.data.size) recordedChunks.push(event.data);
+        };
+        recorder.onerror = (event) => reportError(event.error || new Error("Video recording failed."), false);
+        recorder.onstop = () => {
+          stream.getTracks().forEach((track) => track.stop());
+          const blob = new Blob(recordedChunks, { type: mimeType || "video/webm" });
+          window._p5Instance?.noLoop();
+          post("playback", { playing: false });
+          post("recorded", { blob, format: "webm" });
+        };
+        baseFps = fps;
+        window._p5Instance?.frameRate(fps);
+        window._p5Instance?.loop();
+        recorder.start(250);
+        post("recording", { recording: true, format: "webm" });
+      }
+
+      async function recordGif(fps, duration = null) {
+        const canvas = document.querySelector("canvas");
+        if (!canvas) {
+          reportError(new Error("No canvas is available for GIF export."));
+          return;
+        }
+        try {
+          post("recording", { recording: true, format: "gif" });
+          const { GIFEncoder, quantize, applyPalette } = await import("/vendor/gifenc.esm.js");
+          const gif = GIFEncoder();
+          const interval = 1000 / fps;
+          const maxWidth = Math.min(canvas.width, 480);
+          const scale = maxWidth / canvas.width;
+          const output = document.createElement("canvas");
+          output.width = maxWidth;
+          output.height = Math.round(canvas.height * scale);
+          const context = output.getContext("2d", { willReadFrequently: true });
+          const sketch = window._p5Instance;
+          if (sketch) sketch.frameCount = 0;
+          animationStart = nativeMillis?.() || 0;
+          baseFps = fps;
+          sketch?.frameRate(fps);
+          sketch?.loop();
+          gifCapture = {
+            recording: true,
+            frameCount: 0,
+            gif,
+            sketch,
+            interval,
+            targetFrames: duration ? Math.max(1, Math.round(duration * fps)) : null,
+            output,
+            context,
+            quantize,
+            applyPalette,
+          };
+          captureGifFrame();
+        } catch (error) {
+          reportError(error, false);
+        }
+      }
+
+      async function captureGifFrame() {
+        if (!gifCapture?.recording) return;
+        const capture = gifCapture;
+        try {
+            await waitFrame();
+            const canvas = document.querySelector("canvas");
+            if (!canvas) throw new Error("The GIF canvas disappeared while recording.");
+            capture.context.drawImage(canvas, 0, 0, capture.output.width, capture.output.height);
+            const data = capture.context.getImageData(
+              0, 0, capture.output.width, capture.output.height
+            ).data;
+            const palette = capture.quantize(data, 64, { format: "rgb444" });
+            const index = capture.applyPalette(data, palette, "rgb444");
+            capture.gif.writeFrame(index, capture.output.width, capture.output.height, {
+              palette,
+              delay: capture.interval,
+              repeat: 0,
+            });
+            capture.frameCount += 1;
+            post("record-progress", { current: capture.frameCount });
+            if (
+              capture.targetFrames !== null &&
+              capture.frameCount >= capture.targetFrames
+            ) {
+              finishGif();
+              return;
+            }
+        } catch (error) {
+          gifCapture = null;
+          reportError(error, false);
+          return;
+        }
+        await sleep(capture.interval);
+        captureGifFrame();
+      }
+
+      function finishGif() {
+        if (!gifCapture?.recording) return;
+        const capture = gifCapture;
+        capture.recording = false;
+        capture.sketch?.noLoop();
+        capture.gif.finish();
+        gifCapture = null;
+        post("playback", { playing: false });
+        post("recorded", {
+          blob: new Blob([capture.gif.bytes()], { type: "image/gif" }),
+          format: "gif",
+        });
+      }
+
+      function waitFrame() {
+        return new Promise((resolve) => requestAnimationFrame(resolve));
+      }
+
+      function sleep(milliseconds) {
+        return new Promise((resolve) => setTimeout(resolve, milliseconds));
+      }
+
+      function auditFirstFrame() {
+        const source = document.querySelector("canvas");
+        if (!source) return { blank: true, distinctColors: 0 };
+        const sample = document.createElement("canvas");
+        sample.width = 64;
+        sample.height = 64;
+        const context = sample.getContext("2d", { willReadFrequently: true });
+        context.drawImage(source, 0, 0, 64, 64);
+        const pixels = context.getImageData(0, 0, 64, 64).data;
+        const colors = new Set();
+        let min = 255;
+        let max = 0;
+        for (let index = 0; index < pixels.length; index += 4) {
+          const r = pixels[index];
+          const g = pixels[index + 1];
+          const b = pixels[index + 2];
+          const luminance = (r * 299 + g * 587 + b * 114) / 1000;
+          min = Math.min(min, luminance);
+          max = Math.max(max, luminance);
+          colors.add(`${r >> 4},${g >> 4},${b >> 4}`);
+        }
+        return {
+          blank: max - min < 3,
+          distinctColors: colors.size,
+        };
+      }
+
+      post("loaded");
+    </script>
+  </body>
+</html>

@@ -1,0 +1,142 @@
+{
+  "version": "0.2.0",
+  "policy": "Only bundled permissive references are allowed; remote URLs are never fetched.",
+  "references": [
+    {
+      "id": "docklands-photo",
+      "label": "Docklands 02",
+      "path": "assets/backgrounds/docklands-02.webp",
+      "license": "CC0-1.0",
+      "creator": "Poly Haven",
+      "source": "Poly Haven asset: docklands_02",
+      "tags": ["background", "urban", "photograph"]
+    },
+    {
+      "id": "dense-sand",
+      "label": "Dense Sand",
+      "path": "assets/textures/dense-sand-1k.jpg",
+      "license": "CC0-1.0",
+      "creator": "Poly Haven",
+      "source": "https://polyhaven.com/a/dense_sand",
+      "tags": ["ground", "sand", "desert", "texture"]
+    },
+    {
+      "id": "walking-person",
+      "label": "Walking person",
+      "path": "assets/icons/walking-person.svg",
+      "license": "MIT",
+      "creator": "Microsoft Corporation",
+      "source": "https://github.com/microsoft/fluentui-system-icons",
+      "tags": ["subject", "person", "human", "walking", "character", "icon"]
+    }
+  ],
+  "categories": [
+    {
+      "id": "templates",
+      "label": "Cinematic templates",
+      "assets": [
+        {
+          "id": "forest-river-action",
+          "label": "Forest river action",
+          "description": "Cinematic quality baseline with layered forest, pose interpolation, river, crocodiles, rocks, and fall sequence.",
+          "runtime": "/templates/forest-river-action.js",
+          "options": ["storyBeats", "poses", "camera", "parallax"]
+        }
+      ]
+    },
+    {
+      "id": "backgrounds",
+      "label": "Backgrounds",
+      "assets": [
+        {
+          "id": "docklands-photo",
+          "label": "Docklands photo",
+          "description": "Bundled CC0 street-level urban texture. Use for ground-level city scenes, not aerial flight.",
+          "runtime": "visual.background('docklands-photo', options)",
+          "options": ["opacity", "x", "y", "width", "height", "tint"]
+        },
+        {
+          "id": "dense-sand",
+          "label": "Dense sand ground",
+          "description": "Bundled CC0 compacted sand texture for desert ground layers.",
+          "runtime": "visual.reference('dense-sand', options)",
+          "options": ["opacity", "x", "y", "width", "height", "tint"]
+        },
+        {
+          "id": "painted-sky",
+          "label": "Painted sky",
+          "description": "Layered atmospheric sky with optional sun and clouds.",
+          "runtime": "visual.background('painted-sky', options)",
+          "options": ["topColor", "bottomColor", "sunPosition", "sunColor", "clouds"]
+        },
+        {
+          "id": "harbor",
+          "label": "Harbor",
+          "description": "Horizon, distant city silhouettes, water, and reflections.",
+          "runtime": "visual.environment('harbor', options)",
+          "options": ["horizon", "waterColor", "cityColor", "density"]
+        }
+      ]
+    },
+    {
+      "id": "subjects",
+      "label": "Subjects",
+      "assets": [
+        {
+          "id": "walking-person",
+          "label": "Walking person",
+          "description": "Reusable MIT walking-person SVG that can be recolored, transformed, or hand-augmented.",
+          "runtime": "visual.reference('walking-person', options)",
+          "options": ["x", "y", "width", "height", "opacity", "tint"]
+        },
+        {
+          "id": "monument",
+          "label": "Monument",
+          "description": "Preset monument renderer selected from the visual subject catalog.",
+          "runtime": "visual.subject('monument', options)",
+          "options": ["preset", "x", "y", "scale", "detail"]
+        },
+        {
+          "id": "vehicle",
+          "label": "Vehicle",
+          "description": "Stylized silhouette with recognizable structural details.",
+          "runtime": "visual.subject('vehicle', options)",
+          "options": ["preset", "x", "y", "scale", "angle"]
+        }
+      ]
+    },
+    {
+      "id": "foregrounds",
+      "label": "Foregrounds",
+      "assets": [
+        {
+          "id": "cockpit",
+          "label": "Aircraft cockpit",
+          "description": "Canopy frame, dashboard, HUD, and instrument layer.",
+          "runtime": "visual.foreground('cockpit', options)",
+          "options": ["bank", "shade", "hudColor", "instruments"]
+        }
+      ]
+    },
+    {
+      "id": "camera",
+      "label": "Camera paths",
+      "assets": [
+        {
+          "id": "flyover",
+          "label": "Horizontal flyover",
+          "description": "Subject moves left to right with near/far scale transition.",
+          "runtime": "visual.camera('flyover', progress, options)",
+          "options": ["startX", "endX", "approach", "bank"]
+        },
+        {
+          "id": "static",
+          "label": "Static composition",
+          "description": "Stable camera for composition-first scenes.",
+          "runtime": "visual.camera('static', progress, options)",
+          "options": ["x", "y", "scale"]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,51 @@
+{
+  "name": "astrax",
+  "productName": "Astrax",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AI animation studio: turn stories into p5.js films with narration",
+  "author": "HariKiran88",
+  "license": "MIT",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis --publish never",
+    "release": "electron-builder --win nsis --publish always"
+  },
+  "dependencies": {
+    "electron-updater": "^6.3.9"
+  },
+  "devDependencies": {
+    "electron": "^35.7.5",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.harikiran88.astrax",
+    "productName": "Astrax",
+    "copyright": "Copyright © HariKiran88",
+    "directories": { "output": "../release" },
+    "files": ["main.js", "package.json"],
+    "extraResources": [
+      { "from": "../build/server/astrax-server", "to": "server" },
+      { "from": "../shared", "to": "shared" },
+      { "from": "../frontend/dist", "to": "frontend/dist" },
+      { "from": "../frontend/public/templates", "to": "frontend/public/templates" }
+    ],
+    "win": {
+      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "icon": "icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Astrax",
+      "license": "../LICENSE",
+      "deleteAppDataOnUninstall": false,
+      "runAfterFinish": true
+    },
+    "publish": [{ "provider": "github", "owner": "HariKiran88", "repo": "astrax" }]
+  }
+}

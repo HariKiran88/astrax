@@ -1,0 +1,35 @@
+{
+  "id": "universal-cinematic-action",
+  "title": "Universal cinematic action baseline",
+  "source": "Validated high-quality action sketch pattern",
+  "example": "/templates/forest-river-action.js",
+  "minimumCodeLength": 10000,
+  "minimumHelperFunctions": 10,
+  "minimumScenePhases": 3,
+  "complexPromptActionThreshold": 3,
+  "qualityContract": {
+    "layers": ["sky-or-depth", "far-background", "midground", "subject", "effects", "foreground"],
+    "phases": ["establish", "anticipation", "action", "resolution"],
+    "animation": ["keyframes", "pose-interpolation", "easing", "parallax", "loop-transition"],
+    "subject": ["readable-silhouette", "secondary-details", "contact-point", "occlusion"],
+    "environment": ["depth-cues", "material-variation", "atmospheric-separation", "local-motion"],
+    "visibility": ["camera-tracking", "safe-frame", "subject-scale", "action-zone", "avoid-total-offscreen"]
+  },
+  "requiredPatterns": [
+    "STUDIO_LOOP_SECONDS",
+    "draw",
+    "setup",
+    "push",
+    "pop"
+  ],
+  "designPrinciples": [
+    "Define poses before drawing",
+    "Interpolate between explicit key poses",
+    "Separate background, midground, subject, effects, and foreground",
+    "Use deterministic scene generation",
+    "Keep story beats in explicit timing ranges",
+    "Preserve foreground occlusion and subject readability",
+    "Keep the focal subject and current action zone inside a declared safe frame",
+    "Use depth-aware parallax instead of moving the whole world uniformly"
+  ]
+}
