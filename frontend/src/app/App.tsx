@@ -723,7 +723,7 @@ function draw() {
     <div className="app-shell">
       <header className="topbar">
         <a className="brand" href="/" aria-label="Astrax home">
-          <img className="brand-logo" src="/logo.svg" alt="" width={31} height={31} />
+          <span className="brand-mark"><Sparkles size={18} /></span>
           <span>Astrax</span>
           <span className="brand-divider" />
           <span className="brand-studio">AI Animation Studio</span>
