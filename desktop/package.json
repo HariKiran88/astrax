@@ -46,6 +46,6 @@
       "deleteAppDataOnUninstall": false,
       "runAfterFinish": true
     },
-    "publish": [{ "provider": "github", "owner": "HariKiran88", "repo": "astrax" }]
+    "publish": [{ "provider": "github", "owner": "HariKiran88", "repo": "astrax", "releaseType": "release" }]
   }
 }
