@@ -468,7 +468,7 @@ kbd { border: 1px solid #d9d4c9; border-bottom-width: 2px; padding: 1px 5px; bor
   height: 40px;
   min-height: 40px !important;
   margin: 0;
-  transform: translateY(-1px);
+  transform: translateY(-8px);
   flex: 0 0 auto;
   white-space: nowrap;
 }
