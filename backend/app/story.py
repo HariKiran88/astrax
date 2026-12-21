@@ -5,6 +5,7 @@ import re
 from contextvars import ContextVar
 
 STORY_MODE: ContextVar[bool] = ContextVar("studio_story_mode", default=False)
+NARRATION_TRANSLATION_MODE: ContextVar[bool] = ContextVar("studio_narration_translation_mode", default=False)
 
 STORY_SYSTEM = (
     "You are a film editor. Split the user's storyline into consecutive animated scenes: 3-6 for a short story, up to 12 for a long one "
@@ -45,9 +46,20 @@ STORY_SYSTEM += (
     f"(most scenes null): {_CATALOG_TEXT}."
 )
 
+NARRATION_TRANSLATION_SYSTEM = (
+    "You are a professional cinematic narrator and translator. Translate an array of English narration lines "
+    "into the requested Indian language. Preserve names, facts, order, intent, emotion, and line count. "
+    "Write natural spoken storytelling language, not accented English and not word-for-word glossary language. "
+    "Return ONLY a valid JSON array of strings. Do not wrap it in markdown."
+)
+
 
 def story_task(story: str) -> str:
     return f"Storyline:\n{story.strip()}"
+
+
+def narration_translation_task(prompt: str) -> str:
+    return prompt.strip()
 
 
 def _scene(raw: dict, index: int) -> dict:
@@ -127,11 +139,13 @@ def claude_prompt(film_title: str, scene: dict, index: int, total: int) -> str:
         f"- First line: const STUDIO_LOOP_SECONDS = {scene['duration']};\n"
         f"- Drive all animation from t = (millis() / 1000) % STUDIO_LOOP_SECONDS so it plays for {scene['duration']} seconds and loops cleanly.\n"
         "- Do NOT draw subtitles, captions or titles (the app adds them).\n"
+        "- The first rendered frame must be visibly composed and never blank, uniform, or black. Do not fade up from black or defer drawing until a timer.\n"
+        "- Create major randomized layouts once in setup() with deterministic seeds; never randomize major geometry or character positions in draw().\n"
         "- Studio-quality 2D look: layered painted backgrounds with atmospheric depth, lighting and glow, characters built "
         "from many detailed shapes (not simple blobs), secondary motion, camera movement, particles, clear story beats over time.\n"
         "- Keep the same character designs and color palette across all scenes of this film.\n"
         "- Put key colors and timings in named constants at the top so they are easy to edit.\n\n"
-        "REPLY FORMAT (choose exactly one):\n"
+        "REPLY FORMAT (legacy single-scene mode; the full-film UI may instead request one complete Astrax project JSON):\n"
         "A) Default: only the p5.js code in a single javascript code block.\n"
         "B) If a 3D asset from the library above is the best way to show this scene, reply ONLY with JSON: "
         '{"asset":"<asset id>","clip":"<clip name or empty>","camera":"orbit|fly|static","notes":"why and how it is staged"}.\n'

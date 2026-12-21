@@ -148,6 +148,34 @@ Canvas/Code flip view. The model selector changes provider priority without runn
 without loop metadata use an 8-second fallback.
 Use **New canvas** to start from an empty p5.brush scene instead of a demo animation.
 
+## Story film framing and narration
+
+Story films support arbitrary export dimensions from 64×64 through 8K-wide, including
+the built-in wide 1920×820, square, and vertical presets. **Fill / crop** avoids black
+bars and keeps the selected subject large; **Fit / black bars** preserves the entire
+source frame. The animation zoom control applies identically to preview and WebM export.
+
+Playback narration can select English, Hindi, or Telugu installed system voices, with
+rate and pitch controls for a deeper delivery. System speech is preview-only: exported
+WebM currently contains the animation and burned subtitles, not the speech track.
+The Windows installer bundles offline Piper voices for English, Hindi, and Telugu;
+fresh laptops do not need Python or separate Windows speech-language packs.
+Storytelling delivery is available in Documentary, Cinematic, and Intense presets.
+ElevenLabs and Sketchfab keys are saved only in Astrax's local application-data
+`.env` file and can be changed in AI Provider Settings. They are not exported in
+project JSON, ZIP bundles, prompts, or logs.
+The cinematic pipeline adds slower phrasing, deeper pitch, sentence pauses, and
+dynamic emphasis before the subtitle/audio timing is calculated.
+Hindi and Telugu commentary are translated from the English narration first, so
+English subtitles remain in English and the voice never reads English with an
+Indian-language phoneme map. Playback pre-renders and measures each voice line,
+delaying later lines and extending the scene rather than removing a subtitle
+before its commentary finishes.
+
+The Claude workflow can start from a story without naming or splitting a project first.
+Its handoff includes the complete Astrax JSON template, runtime failure rules, safe-frame
+composition requirements, and a strict final format: one import-ready project JSON object.
+
 ## Automatic repair
 
 Generated code is checked for unsupported p5/p5.brush calls before reaching the preview. If the

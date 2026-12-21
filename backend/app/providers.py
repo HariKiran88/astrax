@@ -13,7 +13,15 @@ from .scene_engine import SCENE_MODE, SCENE_SYSTEM, build_sketch, extract_spec, 
 from .paths import SHARED, TEMPLATES
 from .scene_planner import SCENE_PLAN_SYSTEM_PROMPT, normalize_ai_scene_plan, scene_plan_task
 from .schemas import ProviderError, SketchResult
-from .story import STORY_MODE, STORY_SYSTEM, normalize_story, story_task
+from .story import (
+    NARRATION_TRANSLATION_MODE,
+    NARRATION_TRANSLATION_SYSTEM,
+    STORY_MODE,
+    STORY_SYSTEM,
+    narration_translation_task,
+    normalize_story,
+    story_task,
+)
 
 
 _CONTEXT_PATH = SHARED / "api-context.md"
@@ -86,6 +94,8 @@ _SYSTEM_PROMPT = (
 
 
 def _system_prompt() -> str:
+    if NARRATION_TRANSLATION_MODE.get():
+        return NARRATION_TRANSLATION_SYSTEM
     if SCENE_PLAN_MODE.get():
         return SCENE_PLAN_SYSTEM_PROMPT
     if STORY_MODE.get():
@@ -94,6 +104,8 @@ def _system_prompt() -> str:
 
 
 def _task(prompt: str, current_code: str | None, feedback: str | None) -> str:
+    if NARRATION_TRANSLATION_MODE.get():
+        return narration_translation_task(prompt)
     if SCENE_PLAN_MODE.get():
         return scene_plan_task(prompt)
     if STORY_MODE.get():
@@ -164,6 +176,14 @@ def _parse_result(content: str) -> tuple[str, str]:
 
 
 def _prepare_code(code: str, prompt: str = "") -> str:
+    if NARRATION_TRANSLATION_MODE.get():
+        text = code.strip()
+        if text.startswith("```"):
+            text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.IGNORECASE)
+        parsed = json.loads(text)
+        if not isinstance(parsed, list) or not all(isinstance(item, str) and item.strip() for item in parsed):
+            raise ValueError("Narration translation must be a non-empty JSON array of strings.")
+        return json.dumps(parsed, ensure_ascii=False)
     if SCENE_PLAN_MODE.get():
         return json.dumps(normalize_ai_scene_plan(code, prompt), separators=(",", ":"))
     if STORY_MODE.get():
@@ -613,7 +633,10 @@ class PollinationsProvider:
                     {
                         "role": "user",
                         "content": (
-                            "The previous response was malformed or truncated. Return a shorter, complete "
+                            "The previous response was malformed. Return ONLY a valid JSON array of translated "
+                            "strings with the same item count as the source. No markdown or commentary."
+                            if NARRATION_TRANSLATION_MODE.get()
+                            else "The previous response was malformed or truncated. Return a shorter, complete "
                             "JavaScript program under 4,500 characters. Preserve the requested scene but "
                             "use fewer repeated details and close every bracket."
                         ),
@@ -624,7 +647,7 @@ class PollinationsProvider:
                     "model": self.model,
                     "messages": messages,
                     "temperature": 0.35 if attempt else 0.7,
-                    "max_tokens": 6000 if attempt else 9000,
+                    "max_tokens": 1500 if NARRATION_TRANSLATION_MODE.get() else 6000 if attempt else 9000,
                 }
             ).encode("utf-8")
             request = urllib.request.Request(
@@ -648,7 +671,10 @@ class PollinationsProvider:
                 raise
             except Exception as exc:
                 last_error = exc
-                if isinstance(exc, urllib.error.HTTPError) and exc.code == 402:
+                if isinstance(exc, urllib.error.HTTPError) and exc.code in (402, 429):
+                    if NARRATION_TRANSLATION_MODE.get() and attempt == 0:
+                        time.sleep(46)
+                        continue
                     break
 
         if isinstance(last_error, urllib.error.HTTPError) and last_error.code == 402:
@@ -934,6 +960,17 @@ class ProviderPool:
             SCENE_MODE.reset(scene_token)
             STORY_MODE.reset(token)
 
+    def translate_narration(self, prompt: str) -> SketchResult:
+        story_token = STORY_MODE.set(True)
+        translation_token = NARRATION_TRANSLATION_MODE.set(True)
+        scene_token = SCENE_MODE.set(False)
+        try:
+            return self._generate(prompt, None, None)
+        finally:
+            SCENE_MODE.reset(scene_token)
+            NARRATION_TRANSLATION_MODE.reset(translation_token)
+            STORY_MODE.reset(story_token)
+
     def _generate(
         self,
         prompt: str,
@@ -969,6 +1006,8 @@ class ProviderPool:
         for provider in providers:
             variants = self._model_variants(provider)
             for candidate in variants:
+                if NARRATION_TRANSLATION_MODE.get() and isinstance(candidate, DemoProvider):
+                    continue
                 provider_name = (
                     candidate.provider
                     if isinstance(candidate, OpenAICompatibleProvider)
@@ -1050,6 +1089,13 @@ class ProviderPool:
             error = ProviderError(
                 "Cinematic quality gate could not be met by any available provider. "
                 "The previous sketch was preserved. "
+                + " | ".join(failures)
+            )
+            error.attempts = attempt_trace
+            raise error
+        if NARRATION_TRANSLATION_MODE.get():
+            error = ProviderError(
+                "Narration translation failed because no configured cloud provider returned valid JSON. "
                 + " | ".join(failures)
             )
             error.attempts = attempt_trace

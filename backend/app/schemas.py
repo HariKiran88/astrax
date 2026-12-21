@@ -49,6 +49,24 @@ class StoryImportRequest(BaseModel):
     text: str = Field(min_length=2, max_length=400000)
 
 
+class VoiceSynthesisRequest(BaseModel):
+    voice: Literal["english", "hindi", "telugu"]
+    text: str = Field(min_length=1, max_length=1200)
+    rate: float = Field(default=1.0, ge=0.6, le=1.6)
+    style: Literal["documentary", "cinematic", "intense"] = "cinematic"
+
+
+class ElevenLabsSynthesisRequest(BaseModel):
+    voiceId: str = Field(min_length=1, max_length=100)
+    text: str = Field(min_length=1, max_length=5000)
+    style: Literal["documentary", "cinematic", "intense"] = "cinematic"
+
+
+class NarrationTranslationRequest(BaseModel):
+    language: Literal["hindi", "telugu"]
+    lines: list[str] = Field(min_length=1, max_length=100)
+
+
 class StoryRefineRequest(BaseModel):
     story: str = Field(min_length=1)
     plan: dict
@@ -56,10 +74,14 @@ class StoryRefineRequest(BaseModel):
 
 
 class FilmExportSettings(BaseModel):
-    width: Literal[960, 1280, 1920] = 960
-    height: Literal[640, 720, 1080] = 640
+    width: int = Field(default=960, ge=64, le=7680)
+    height: int = Field(default=640, ge=64, le=4320)
     fps: Literal[24, 30, 60] = 30
     subtitles: bool = True
+    subtitleSize: int = Field(default=100, ge=50, le=160)
+    subtitlePosition: Literal["top", "middle", "bottom"] = "bottom"
+    fitMode: Literal["contain", "cover"] = "cover"
+    zoom: float = Field(default=1, ge=0.5, le=2)
 
 
 class FilmProject(BaseModel):
@@ -140,6 +162,8 @@ class ProviderError(Exception):
 
 
 class ProviderSettingsUpdate(BaseModel):
+    elevenlabsApiKey: str | None = Field(default=None, max_length=500)
+    sketchfabApiKey: str | None = Field(default=None, max_length=500)
     geminiApiKey: str | None = Field(default=None, max_length=500)
     geminiModel: str | None = Field(default=None, max_length=150)
     openaiApiKey: str | None = Field(default=None, max_length=500)
@@ -153,5 +177,5 @@ class ProviderSettingsUpdate(BaseModel):
     generationProvider: str | None = Field(default=None, max_length=30)
     refinementProvider: str | None = Field(default=None, max_length=30)
     priority: str | None = Field(default=None, max_length=100)
-    clearKeys: list[Literal["gemini", "anthropic", "openai", "openrouter", "groq"]] = Field(default_factory=list)
+    clearKeys: list[Literal["gemini", "anthropic", "openai", "openrouter", "groq", "elevenlabs", "sketchfab"]] = Field(default_factory=list)
 

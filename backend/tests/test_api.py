@@ -682,7 +682,16 @@ def test_cinematic_prompt_allows_available_provider(monkeypatch):
 
 def test_film_project_persists_export_settings(monkeypatch, tmp_path):
     monkeypatch.setattr(main_module, "PROJECTS", tmp_path)
-    settings = {"width": 1920, "height": 1080, "fps": 60, "subtitles": True}
+    settings = {
+        "width": 1920,
+        "height": 820,
+        "fps": 60,
+        "subtitles": True,
+        "subtitleSize": 120,
+        "subtitlePosition": "middle",
+        "fitMode": "cover",
+        "zoom": 1.25,
+    }
 
     response = client.put(
         "/api/projects/film-test",
@@ -695,6 +704,39 @@ def test_film_project_persists_export_settings(monkeypatch, tmp_path):
     assert loaded.json()["exportSettings"] == settings
 
 
+def test_film_project_normalizes_legacy_export_settings(monkeypatch, tmp_path):
+    monkeypatch.setattr(main_module, "PROJECTS", tmp_path)
+
+    response = client.put(
+        "/api/projects/legacy-film",
+        json={
+            "name": "legacy-film",
+            "plan": {"title": "Legacy Film", "scenes": []},
+            "slots": [],
+            "exportSettings": {
+                "width": 1080,
+                "height": 1920,
+                "fps": 30,
+                "subtitles": True,
+            },
+        },
+    )
+
+    assert response.status_code == 200
+    loaded = client.get("/api/projects/legacy-film")
+    assert loaded.status_code == 200
+    assert loaded.json()["exportSettings"] == {
+        "width": 1080,
+        "height": 1920,
+        "fps": 30,
+        "subtitles": True,
+        "subtitleSize": 100,
+        "subtitlePosition": "bottom",
+        "fitMode": "cover",
+        "zoom": 1,
+    }
+
+
 def test_film_project_rejects_name_mismatch(monkeypatch, tmp_path):
     monkeypatch.setattr(main_module, "PROJECTS", tmp_path)
 
@@ -705,6 +747,67 @@ def test_film_project_rejects_name_mismatch(monkeypatch, tmp_path):
 
     assert response.status_code == 422
     assert response.json()["detail"] == "The project name must match the URL."
+
+
+def test_translate_narration_preserves_line_count(monkeypatch):
+    def translate(_self, _prompt):
+        return SketchResult(
+            title="Translation",
+            code='["पहली पंक्ति", "दूसरी पंक्ति"]',
+            provider="gemini",
+            model="test",
+        )
+
+    monkeypatch.setattr(ProviderPool, "translate_narration", translate)
+    response = client.post(
+        "/api/voices/translate",
+        json={"language": "hindi", "lines": ["A different first line", "A different second line"]},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "language": "hindi",
+        "lines": ["पहली पंक्ति", "दूसरी पंक्ति"],
+    }
+
+
+def test_translate_narration_rejects_incomplete_result(monkeypatch):
+    def translate(_self, _prompt):
+        return SketchResult(
+            title="Translation",
+            code="not valid json",
+            provider="gemini",
+            model="test",
+        )
+
+    monkeypatch.setattr(ProviderPool, "translate_narration", translate)
+    response = client.post(
+        "/api/voices/translate",
+        json={"language": "hindi", "lines": ["First line", "Second line"]},
+    )
+
+    assert response.status_code == 502
+
+
+def test_bundled_voice_catalog():
+    response = client.get("/api/voices")
+    assert response.status_code == 200
+    assert {voice["id"] for voice in response.json()["voices"]} == {"english", "hindi", "telugu"}
+
+
+def test_cinematic_voice_styles_are_rejected_for_unknown_values():
+    response = client.post(
+        "/api/voices/synthesize",
+        json={"voice": "english", "text": "A test line.", "style": "robotic"},
+    )
+    assert response.status_code == 422
+
+
+def test_elevenlabs_requires_local_api_key(monkeypatch):
+    monkeypatch.delenv("ELEVENLABS_API_KEY", raising=False)
+    response = client.get("/api/voices/elevenlabs")
+    assert response.status_code == 401
+    assert "ELEVENLABS_API_KEY" not in response.json()["detail"]
 
 
 def test_film_project_cors_allows_editor_methods():

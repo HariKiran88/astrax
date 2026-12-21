@@ -14,7 +14,8 @@ npm --prefix frontend run build
 Push-Location backend
 & $python -m PyInstaller server.py --name astrax-server --onedir --noconfirm --clean `
   --distpath ..\build\server --workpath ..\build\work --specpath ..\build --paths . `
-  --collect-submodules uvicorn --collect-submodules app --hidden-import dotenv
+  --collect-submodules uvicorn --collect-submodules app --collect-all piper_tts `
+  --hidden-import dotenv
 Pop-Location
 
 npm --prefix desktop install

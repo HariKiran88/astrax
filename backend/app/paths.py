@@ -19,3 +19,12 @@ FRONTEND_DIST = RESOURCES / "frontend" / "dist"
 TEMPLATES = RESOURCES / "frontend" / "public" / "templates"
 ENV_FILE = DATA / ".env"
 PROJECTS = DATA / "projects"
+VOICES = next(
+    (
+        path
+        for path in (RESOURCES / "voices", RESOURCES / "backend" / "voices")
+        if path.is_dir()
+    ),
+    RESOURCES / "voices",
+)
+NARRATION_CACHE = DATA / "narration-cache"

@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Box, Braces, ChevronLeft, ChevronRight, Copy, Download, FileJson, GripVertical, Maximize2, Minimize2, Pause, Play, Plus, RotateCcw, RotateCw, Save, Search, SkipBack, Sparkles, Trash2, Upload, WandSparkles } from "lucide-react";
-import { clearAssets, deleteProject, downloadModel, generateSketch, listAssets, listProjects, loadProject, planStory, refineFilm, refineSketch, saveProject, searchModels, type Asset, type Candidate, type FilmExportSettings, type FilmPlan } from "../lib/api";
+import { clearAssets, deleteProject, downloadModel, generateSketch, listAssets, listBundledVoices, listElevenLabsVoices, listProjects, loadProject, planStory, refineFilm, refineSketch, saveProject, searchModels, synthesizeElevenLabsNarration, synthesizeNarration, translateNarration, type Asset, type BundledVoice, type Candidate, type ElevenLabsVoice, type FilmExportSettings, type FilmPlan } from "../lib/api";
 import { buildFilmBundle, makeFilmArtifact, parseFilmReply, readFilmBundle } from "../lib/filmArtifact";
 import { TextEditor } from "./TextEditor";
 
@@ -8,7 +8,24 @@ type Model = { url: string; clip: string; camera: string; clips?: string[] };
 type Slot = { code: string; status: string; model?: Model };
 type FilmSnapshot = { label: string; story: string; plan: FilmPlan; slots: Slot[]; exportSettings: FilmExportSettings };
 
-const DEFAULT_EXPORT_SETTINGS: FilmExportSettings = { width: 960, height: 640, fps: 30, subtitles: true };
+const DEFAULT_EXPORT_SETTINGS: FilmExportSettings = {
+  width: 960, height: 640, fps: 30, subtitles: true, subtitleSize: 100,
+  subtitlePosition: "bottom", fitMode: "cover", zoom: 1,
+};
+const FREE_ELEVENLABS_VOICES: ElevenLabsVoice[] = [
+  {
+    id: "JBFqnCBsd6RMkjVDRZzb",
+    name: "George",
+    category: "stock · warm storyteller",
+    labels: { style: "storytelling", accent: "english", gender: "male" },
+  },
+  {
+    id: "pNInz6obpgDQGcFmaJgB",
+    name: "Adam",
+    category: "stock · deep narrator",
+    labels: { style: "deep narration", accent: "english", gender: "male" },
+  },
+];
 
 function makeSceneDraft(index: number, title = `Scene ${index + 1}`): FilmPlan["scenes"][number] {
   return {
@@ -20,6 +37,16 @@ function makeSceneDraft(index: number, title = `Scene ${index + 1}`): FilmPlan["
     dialogue: [],
     claudePrompt: `You are an expert 2D animator. Create scene ${index + 1}. Show: Describe this scene. The scene lasts 8 seconds. Keep the existing film's character designs and visual style. Return a complete p5.js 2.4 sketch with setup() and draw(). Do not draw subtitles; Astrax adds them.`,
   };
+}
+
+function makeProjectTemplate(story: string, exportSettings = DEFAULT_EXPORT_SETTINGS) {
+  return makeFilmArtifact(
+    "untitled-film",
+    story,
+    { title: "Untitled film", scenes: [makeSceneDraft(0)] },
+    [{ code: "", status: "Needs Claude project JSON" }],
+    exportSettings,
+  );
 }
 
 const SAMPLE =
@@ -50,21 +77,58 @@ export function StoryFilm() {
   const [filmRefineText, setFilmRefineText] = useState("");
   const [fitAnimation, setFitAnimation] = useState(true);
   const [narrate, setNarrate] = useState(false);
-  const [voiceName, setVoiceName] = useState("");
+  const [voiceSource, setVoiceSource] = useState<"bundled" | "system" | "elevenlabs">("bundled");
+  const [voiceName, setVoiceName] = useState<BundledVoice["id"]>("english");
+  const [systemVoiceName, setSystemVoiceName] = useState("");
+  const [systemVoices, setSystemVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [elevenLabsVoices, setElevenLabsVoices] = useState<ElevenLabsVoice[]>([]);
+  const [elevenLabsVoiceId, setElevenLabsVoiceId] = useState("");
+  const [elevenLabsError, setElevenLabsError] = useState("");
   const [voiceRate, setVoiceRate] = useState(1.05);
-  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [voiceStyle, setVoiceStyle] = useState<"documentary" | "cinematic" | "intense">("cinematic");
+  const [narrationLanguage, setNarrationLanguage] = useState("en-IN");
+  const [voices, setVoices] = useState<BundledVoice[]>([]);
+  useEffect(() => {
+    listBundledVoices().then(setVoices).catch((error) => setError((error as Error).message));
+    listElevenLabsVoices()
+      .then((next) => {
+        setElevenLabsVoices(next);
+        setElevenLabsVoiceId((current) => next.some((voice) => voice.id === current) ? current : next[0]?.id ?? "");
+      })
+      .catch(() => {
+        setElevenLabsVoices(FREE_ELEVENLABS_VOICES);
+        setElevenLabsVoiceId((current) => current || FREE_ELEVENLABS_VOICES[0].id);
+        setElevenLabsError("");
+      });
+  }, []);
   useEffect(() => {
     if (!("speechSynthesis" in window)) return;
     const load = () => {
-      const list = window.speechSynthesis.getVoices();
-      setVoices(list);
-      const preferred = ["Ryan", "Sonia", "Guy", "Aria"].map((n) => list.find((v) => v.name.includes(n) && v.name.includes("Natural"))).find(Boolean);
-      if (preferred) setVoiceName((current) => current || preferred.name);
+      const next = window.speechSynthesis.getVoices();
+      setSystemVoices(next);
+      const preferred = next.find((voice) =>
+        voice.lang.toLowerCase().startsWith(narrationLanguage.slice(0, 2).toLowerCase())
+        && /microsoft|natural|online/i.test(voice.name),
+      ) ?? next.find((voice) =>
+        voice.lang.toLowerCase().startsWith(narrationLanguage.slice(0, 2).toLowerCase()),
+      );
+      setSystemVoiceName((current) => next.some((voice) => voice.name === current)
+        ? current
+        : preferred?.name ?? "");
     };
     load();
     window.speechSynthesis.addEventListener("voiceschanged", load);
     return () => window.speechSynthesis.removeEventListener("voiceschanged", load);
-  }, []);
+  }, [narrationLanguage]);
+  useEffect(() => {
+    const frameWindow = frame.current?.contentWindow;
+    frameWindow?.postMessage({
+      channel: "p5-brush-run",
+      type: "viewport",
+      fitMode: exportSettings.fitMode,
+      zoom: exportSettings.zoom,
+    }, "*");
+  }, [exportSettings.fitMode, exportSettings.zoom]);
   const [activity, setActivity] = useState<string[]>([]);
   const [filmHistory, setFilmHistory] = useState<FilmSnapshot[]>([]);
   const [previewError, setPreviewError] = useState("");
@@ -89,13 +153,16 @@ export function StoryFilm() {
   const seekPlayback = useRef(0);
   const artifactFile = useRef<HTMLInputElement>(null);
   const stagePanel = useRef<HTMLDivElement>(null);
+  const narrationAudio = useRef<HTMLAudioElement | null>(null);
+  const narrationToken = useRef(0);
+  const narrationUrl = useRef("");
+  const narrationCache = useRef(new Map<string, string[]>());
 
   const scene = plan?.scenes[sel];
   const slot = slots[sel];
 
   useEffect(() => {
     if (!plan) {
-      setArtifactDraft("");
       return;
     }
     setArtifactDraft(JSON.stringify(makeFilmArtifact(slugify(projectName || plan.title), story, plan, slots, exportSettings), null, 2));
@@ -369,9 +436,11 @@ export function StoryFilm() {
 
   const updateExportSettings = (value: string) => {
     const [width, height] = value.split("x").map(Number);
-    if ([960, 1280, 1920].includes(width) && [640, 720, 1080].includes(height)) {
-      setExportSettings((current) => ({ ...current, width: width as FilmExportSettings["width"], height: height as FilmExportSettings["height"] }));
-    }
+    setExportSettings((current) => ({
+      ...current,
+      width: Math.min(7680, Math.max(64, Math.round(width || current.width))),
+      height: Math.min(4320, Math.max(64, Math.round(height || current.height))),
+    }));
   };
 
   const applyArtifactDraft = async () => {
@@ -438,16 +507,30 @@ export function StoryFilm() {
       const width = Number(next.width);
       const height = Number(next.height);
       const fps = Number(next.fps);
-      const validSize = (width === 960 && height === 640) || (width === 1280 && height === 720) || (width === 1920 && height === 1080);
-      if (!validSize || ![24, 30, 60].includes(fps) || typeof next.subtitles !== "boolean") {
-        throw new Error("Export JSON needs a supported width/height, fps 24/30/60, and subtitles true/false.");
+      const fitMode = next.fitMode ?? "cover";
+      const zoom = Number(next.zoom ?? 1);
+      const subtitleSize = Number(next.subtitleSize ?? 100);
+      const subtitlePosition = next.subtitlePosition ?? "bottom";
+      const validSize = width >= 64 && width <= 7680 && height >= 64 && height <= 4320;
+      if (
+        !Number.isInteger(width) || !Number.isInteger(height) || !validSize
+        || ![24, 30, 60].includes(fps) || typeof next.subtitles !== "boolean"
+        || !Number.isFinite(subtitleSize) || subtitleSize < 50 || subtitleSize > 160
+        || !["top", "middle", "bottom"].includes(subtitlePosition)
+        || !["contain", "cover"].includes(fitMode) || !Number.isFinite(zoom) || zoom < 0.5 || zoom > 2
+      ) {
+        throw new Error("Export JSON needs valid width/height, fps 24/30/60, subtitles, fitMode cover/contain, and zoom 0.5–2.");
       }
       rememberFilm("edited export settings JSON");
       setExportSettings({
-        width: width as FilmExportSettings["width"],
-        height: height as FilmExportSettings["height"],
+        width,
+        height,
         fps: fps as FilmExportSettings["fps"],
         subtitles: next.subtitles,
+        subtitleSize,
+        subtitlePosition,
+        fitMode,
+        zoom,
       });
       setError("");
     } catch (e) {
@@ -471,10 +554,101 @@ export function StoryFilm() {
     pausePlayback.current = nextPaused;
     setPaused(nextPaused);
     frame.current?.contentWindow?.postMessage({ channel: "p5-brush-run", type: nextPaused ? "pause" : "play" }, "*");
-    if (narrate && "speechSynthesis" in window) {
+    if (narrate && narrationAudio.current) {
+      if (nextPaused) narrationAudio.current.pause();
+      else narrationAudio.current.play().catch(() => undefined);
+    }
+    if (narrate && voiceSource === "system" && "speechSynthesis" in window) {
       if (nextPaused) window.speechSynthesis.pause();
       else window.speechSynthesis.resume();
     }
+  };
+
+  const cancelNarration = () => {
+    narrationToken.current += 1;
+    window.speechSynthesis?.cancel();
+    narrationAudio.current?.pause();
+    narrationAudio.current = null;
+    if (narrationUrl.current) URL.revokeObjectURL(narrationUrl.current);
+    narrationUrl.current = "";
+  };
+
+  const audioDuration = (blob: Blob) => new Promise<number>((resolve, reject) => {
+    const url = URL.createObjectURL(blob);
+    const audio = new Audio(url);
+    audio.onloadedmetadata = () => {
+      const duration = Number.isFinite(audio.duration) ? audio.duration : 0;
+      URL.revokeObjectURL(url);
+      resolve(duration);
+    };
+    audio.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error("Could not measure generated narration audio."));
+    };
+  });
+
+  const prepareNarration = async (
+    sc: FilmPlan["scenes"][number],
+    languageOverride?: "en-IN" | "hi-IN" | "te-IN",
+    force = false,
+  ) => {
+    if ((!narrate && !force) || !sc.dialogue.length) return [] as Array<{
+      start: number; end: number; subtitle: string; blob?: Blob; spokenText?: string; language: string;
+    }>;
+    const targetLanguage = languageOverride ?? narrationLanguage;
+    const sourceLines = sc.dialogue.map((line) => line.text);
+    if (voiceSource === "elevenlabs" && !elevenLabsVoiceId) {
+      throw new Error(elevenLabsError || "Choose an ElevenLabs voice after saving the API key.");
+    }
+    let spokenLines = sourceLines;
+    const translationLanguage = targetLanguage.startsWith("hi")
+      ? "hindi"
+      : targetLanguage.startsWith("te")
+        ? "telugu"
+        : "english";
+    if (translationLanguage !== "english") {
+      const embedded = sc.narration?.[translationLanguage];
+      if (embedded && embedded.length === sourceLines.length) {
+        spokenLines = embedded;
+      } else {
+        const key = `${translationLanguage}:${JSON.stringify(sourceLines)}`;
+        const cached = narrationCache.current.get(key);
+        if (cached) spokenLines = cached;
+        else {
+          spokenLines = await translateNarration(translationLanguage, sourceLines);
+          narrationCache.current.set(key, spokenLines);
+        }
+      }
+    }
+    let previousEnd = 0;
+    const prepared = [];
+    for (let index = 0; index < sc.dialogue.length; index += 1) {
+      const blob = voiceSource === "bundled"
+        ? await synthesizeNarration(
+          translationLanguage,
+          spokenLines[index],
+          voiceRate,
+          voiceStyle,
+        )
+        : voiceSource === "elevenlabs"
+          ? await synthesizeElevenLabsNarration(elevenLabsVoiceId, spokenLines[index], voiceStyle)
+          : undefined;
+      const duration = blob
+        ? await audioDuration(blob)
+        : Math.max(1.5, (spokenLines[index].trim().split(/\s+/).length / (2.5 * voiceRate)) + 0.6);
+      const start = Math.max(sc.dialogue[index].t, previousEnd + 0.2);
+      const end = start + duration + 0.1;
+      prepared.push({
+        start,
+        end,
+        subtitle: sourceLines[index],
+        blob,
+        spokenText: spokenLines[index],
+        language: targetLanguage,
+      });
+      previousEnd = end;
+    }
+    return prepared;
   };
 
   const stopFilm = () => {
@@ -482,7 +656,7 @@ export function StoryFilm() {
     pausePlayback.current = false;
     setPaused(false);
     frame.current?.contentWindow?.postMessage({ channel: "p5-brush-run", type: "play" }, "*");
-    window.speechSynthesis?.cancel();
+    cancelNarration();
   };
 
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -524,6 +698,12 @@ export function StoryFilm() {
     if (!el.src.endsWith(want)) {
       await new Promise<void>((done) => { el.onload = () => done(); el.src = want; setTimeout(done, 8000); });
     }
+    frame.current?.contentWindow?.postMessage({
+      channel: "p5-brush-run",
+      type: "viewport",
+      fitMode: exportSettings.fitMode,
+      zoom: exportSettings.zoom,
+    }, "*");
     return postRun(s, seconds);
   };
 
@@ -582,105 +762,83 @@ export function StoryFilm() {
       : "3D ASSET LIBRARY: empty.";
 
   const copyPrompt = () => {
-    if (!scene) return;
-    const prompt = [
-      "You are an expert 2D animator. Create one complete, polished scene for Astrax Story → Film.",
-      `Film: ${plan?.title ?? "Untitled film"}`,
-      `Scene ${sel + 1}: ${scene.title}`,
-      `Story: ${scene.summary}`,
-      scene.direction ? `Visual direction: ${scene.direction}` : "",
-      `Duration: ${scene.duration} seconds. Keep STUDIO_LOOP_SECONDS equal to this duration.`,
-      "Use p5.js 2.4 global mode with setup() and draw(). The first frame must be visibly composed, not blank or faded up from black. Preserve named story details and any established character design. Use deterministic setup-time randomness; no random layout changes in draw(). Do not draw subtitles; Astrax burns them in separately.",
-      "Return only a complete ```javascript code block. No explanation, progress notes, or TODOs.",
-      assetBlock(),
-    ].filter(Boolean).join("\n\n");
-    void navigator.clipboard.writeText(prompt).then(() => setProgress(`Scene ${sel + 1} animation prompt copied.`)).catch((error) => setError((error as Error).message));
+    if (!scene || !plan) return;
+    const request = `Create or replace only scene ${sel + 1}, "${scene.title}", while preserving every unrelated project field and scene. ${scene.summary}`;
+    void navigator.clipboard.writeText(filmPrompt(request))
+      .then(() => setProgress(`Copied the full project prompt with a focused request for scene ${sel + 1}.`))
+      .catch((error) => setError((error as Error).message));
   };
 
   const copySceneRefinePrompt = async () => {
     if (!scene || !slot?.code) { setError("This scene has no code yet. Generate or paste code before refining it."); return; }
     if (!refineText.trim()) { setError("Type what you want changed in this scene first (for example: make the waves bigger)."); return; }
-    const text = [
-      "You are an expert creative coder and 2D animator. Below is the CURRENT p5.js code for one scene of my animated film. Apply my requested change and return the complete updated program.",
-      "",
-      "=== MY REQUEST ===",
-      refineText.trim(),
-      "",
-      "=== SCENE CONTEXT ===",
-      `Film: ${plan?.title ?? ""}`,
-      `Scene ${sel + 1}: ${scene.title}`,
-      `Summary: ${scene.summary}`,
-      scene.direction ? `Direction: ${scene.direction}` : "",
-      `Duration: ${scene.duration}s (the code already loops on STUDIO_LOOP_SECONDS; keep that constant matching the duration)`,
-      "",
-      "=== RULES ===",
-      "1. Change ONLY what my request needs. Keep every unrelated character, shape, palette constant, timing, helper function and animation beat exactly as it is. Do not simplify, shorten, rename or reorganize working code.",
-      "2. Runtime is p5.js 2.4.0 in global mode with function setup() and function draw(), createCanvas(960, 640) 2D, never noLoop(). Use p5 2.x syntax only: curves take ONE point per call (bezierVertex(x1,y1); bezierVertex(x2,y2); bezierVertex(x3,y3), never the 6-argument 1.x form). No preload(), imports, external files or images.",
-      "3. Do not reference brush or p5.brush. Do NOT draw subtitles, captions or titles (the app adds them).",
-      "4. Keep the same studio-quality look: layered backgrounds, lighting and glow, detailed shapes, secondary motion. Keep the first line as const STUDIO_LOOP_SECONDS = <duration>;",
-      "5. The result must be a complete, runnable program, not a diff or a fragment.",
-      "",
-      "=== CURRENT CODE ===",
-      "```javascript",
-      slot.code,
-      "```",
-      "",
-      "=== OUTPUT FORMAT (strict, my app parses it automatically) ===",
-      "Reply with ONE ```javascript code block containing the full updated program. No explanation before or after.",
-    ].join("\n");
     try {
-      await navigator.clipboard.writeText(text);
+      await navigator.clipboard.writeText(filmPrompt(
+        `Refine only scene ${sel + 1}, "${scene.title}": ${refineText.trim()}. `
+        + "Preserve every unrelated scene, subtitle, setting, visual design, timing, and project field.",
+      ));
       setError("");
-      setProgress("Scene refine prompt copied. Paste it into Claude or Gemini, then click Paste Claude reply.");
+      setProgress("Complete project refine prompt copied. Paste it into Claude, then import the returned project JSON.");
     } catch (e) { setError((e as Error).message); }
   };
 
-  const [batch, setBatch] = useState(0);
-  const pending = () => (plan?.scenes ?? []).map((_, i) => i).filter((i) => !(slots[i]?.code || slots[i]?.model));
-  const nextBatch = () => { const p = pending(); return batch ? p.slice(0, batch) : p; };
-
-  const filmPrompt = () => {
-    if (!plan) return "";
-    const todo = nextBatch();
-    const doneCode = slots.find((s) => s?.code)?.code.split("\n").slice(0, 30).join("\n");
-    const catalog = (plan.catalog ?? []).map((c) => `- catalog:${c.id}: ${c.label}`).join("\n");
-    const scenes = todo.map((i) => [plan.scenes[i], i] as const).map(([s, i]) =>
-      `=== SCENE ${i + 1} === "${s.title}" | duration ${s.duration}s\n${s.summary}\n${s.direction ? `Direction: ${s.direction}\n` : ""}`).join("\n");
+  const filmPrompt = (request?: string) => {
+    const artifact = plan
+      ? makeFilmArtifact(slugify(projectName || plan.title), story, plan, slots, exportSettings)
+      : makeProjectTemplate(story, exportSettings);
+    const currentPlan = plan
+      ? `This is an existing project. Preserve every unrelated field and scene. Replace or complete only missing code unless the request explicitly asks for a broader change.`
+      : "This is a new project. Split the original story into 3-12 consecutive scenes, write each complete scene plan, and generate complete animation code for every scene.";
+    const catalog = (plan?.catalog ?? []).map((c) => `- catalog:${c.id}: ${c.label} -> ${c.url}`).join("\n");
     return [
-      `You are an expert 2D animator and film director. Create polished, story-driven animation for scene${todo.length > 1 ? "s" : ""} ${todo.map((i) => i + 1).join(", ")} of ${plan.scenes.length} of "${plan.title}". Complete every requested scene in one reply. Do not include reasoning, progress updates, or questions.`,
-      doneCode ? `CONTINUITY: earlier scenes are already done. Reuse exactly this palette/character style (start of an earlier scene):\n${doneCode}\n` : "",
+      "You are Astrax's lead film director and creative-coding engineer. Turn the story below into one complete Astrax film project.",
+      currentPlan,
       "",
-      "FILM SCENES:",
-      scenes,
+      "ORIGINAL STORY:",
+      story.trim() || "(No separate story was entered. Derive it from the project JSON below.)",
       "",
-      "HOW MY APP PLAYS EACH SCENE (choose per scene):",
-      "A) p5.js sketch (default): global mode with function setup() and function draw(). No imports, no external files or images. createCanvas(960, 640) (2D renderer), never noLoop().",
-      "   Runtime is p5.js 2.4.0: use p5 2.x syntax only. Curves take ONE point per call: bezierVertex(x1,y1); bezierVertex(x2,y2); bezierVertex(x3,y3) (never the 6-argument 1.x form); quadraticVertex(cx,cy); quadraticVertex(x,y). No preload() or other removed 1.x APIs. Keep full art quality; only the call syntax changes.",
-      "   This is a normal 2D scene: do not reference brush or p5.brush. p5.brush is only for separate WEBGL brush scenes.",
-      "   First line: const STUDIO_LOOP_SECONDS = <that scene's duration>; and drive all animation from t = (millis() / 1000) % STUDIO_LOOP_SECONDS.",
-      "   Do NOT draw subtitles, captions or titles (the app adds them). Put key colors/timings in named constants at the top.",
-      "   Studio-quality look: layered painted backgrounds with atmospheric depth, clear foreground/midground/background separation, motivated lighting, detailed recognizable characters, secondary motion, camera movement, and distinct visual beats.",
-      "   Preserve the same character designs, costume details, proportions, and palette throughout the film. Do not replace named story events with generic scenery.",
-      "   The first rendered frame must already show a visible part of the requested scene. Do not start with a blank/solid-black frame or fade up from black; Astrax validates the first frame.",
-      "   Use deterministic setup-time randomness for layouts. Do not call random() in draw() for major shapes or character positions; this causes distracting flicker.",
-      "B) 3D model (only when a ready model clearly is the scene's main subject): reply with ONE line of JSON instead of code:",
-      '   {"asset":"<id from the lists below>","clip":"<clip name or empty>","camera":"orbit|fly|static"}',
+      "USER REQUEST FOR THIS VERSION:",
+      request?.trim() || filmRefineText.trim() || "Create the complete finished project. Keep the story clear, cinematic, emotionally coherent, and ready to preview immediately.",
       "",
-      assetBlock(),
-      "FREE CATALOG (always available; clip names unknown, leave clip empty):",
+      "NON-NEGOTIABLE PROJECT RULES:",
+      "1. Return exactly one valid Astrax project JSON object. Keep format=\"astrax-film-project\", version=1, projectName, name, story, plan, slots, and exportSettings.",
+      "2. plan.scenes[] and slots[] must have the exact same length. Every slot must have a complete code string for its scene, with status=\"Generated\"; use model only for a deliberately selected 3D asset.",
+      "3. Use 3-12 scenes. Each scene needs title, summary, direction, duration 2-60 seconds, transition fade/dissolve/cut, dialogue array, and claudePrompt. Keep story order and visual continuity.",
+      "4. Every new scene slot uses p5.js 2.4 global mode: function setup() and function draw(), createCanvas(960, 640) 2D, no imports, no preload(), no external images/files, no noLoop(), and no p5.brush calls.",
+      "5. First code line is exactly: const STUDIO_LOOP_SECONDS = <scene duration>; Drive animation from (millis() / 1000) % STUDIO_LOOP_SECONDS.",
+      "6. The first rendered frame MUST be visibly composed and non-black. Never fade in from black, wait for a timer before drawing, return early without drawing, initialize subjects offscreen, or render a uniform/blank first frame.",
+      "7. Deterministic layouts only: create seeded layouts in setup(). Do not use random() in draw() for major geometry, character positions, or backgrounds.",
+      "8. Use only APIs available in p5 2.x. Curves use single-point calls: bezierVertex(x1,y1), then (x2,y2), then (x3,y3); never 1.x six-argument bezierVertex().",
+      "9. Never draw subtitles, captions, text titles, dialogue boxes, or UI inside the canvas. Astrax draws all subtitles as a safe-frame overlay.",
+      "10. Build studio-quality scenes: layered background/midground/foreground, readable silhouettes, motivated lighting, camera movement, secondary motion, particles where useful, and clear timed beats. Keep every named character visually consistent across scenes.",
+      "11. dialogue is complete narration, not occasional captions. Use <=14 words per line. Times are strictly increasing and each next t allows about 2.5 words/second plus 0.4 seconds; fit all speech before the scene ends.",
+      "12. The code string must escape newlines and quotes as valid JSON. Do not return JavaScript outside the slots.code strings, TODOs, placeholders, ellipses, progress notes, comments promising future work, or malformed/unclosed code.",
+      "13. Preserve exportSettings. Respect arbitrary aspect ratios by composing the important action in the central safe area; Astrax crops/zooms during preview and export.",
+      "14. dialogue.text stays in English for subtitles. If a scene needs Hindi or Telugu commentary, add narration: {\"hindi\":[translated line for every dialogue item],\"telugu\":[translated line for every dialogue item]}. Never translate English dialogue itself or feed English words to an Indian-language voice.",
+      "",
+      "AVAILABLE 3D CATALOG (optional; use direct URL only when it is clearly better than 2D):",
       catalog || "(none)",
+      assetBlock(),
       "",
-      "REPLY FORMAT (strict, my app parses it automatically):",
-      "For every requested scene, output exactly `=== SCENE n ===` on its own line, then one complete ```javascript code block (A) or one JSON line (B). Never add commentary between sections.",
-      "After the scene code blocks, output `=== SETTINGS ===` followed by one valid JSON object per requested scene. Each object must contain title, summary, direction, duration, transition, and dialogue. dialogue is the complete subtitle narration as [{\"t\": number, \"text\": string}]. Keep subtitle lines <=14 words, strictly ordered, non-overlapping at about 2.5 words/second, and inside the scene duration. Duration must cover the spoken lines plus a short ending beat.",
-      "At the very end you may add `=== MODELS ===` followed by up to 5 short Sketchfab search terms, one per line.",
+      "CURRENT ASTRAX PROJECT TEMPLATE/PROJECT JSON:",
+      "```json",
+      JSON.stringify(artifact, null, 2),
+      "```",
+      "",
+      "FINAL OUTPUT:",
+      "Return only the complete, valid JSON object in one ```json block. No analysis, heading, explanation, checklist, or text before or after it.",
     ].join("\n");
   };
 
   const copyFilm = async () => {
-    if (!nextBatch().length) { setProgress("All scenes already have content."); return; }
-    await navigator.clipboard.writeText(filmPrompt()); setError("");
-    setProgress(`Copied prompt for scene${nextBatch().length > 1 ? "s" : ""} ${nextBatch().map((i) => i + 1).join(", ")} — paste into Claude.`);
+    if (!story.trim() && !plan) { setError("Write or paste a story first, then copy the Claude project prompt."); return; }
+    try {
+      await navigator.clipboard.writeText(filmPrompt());
+      setError("");
+      setProgress("Copied the complete Astrax project prompt — Claude should return one import-ready JSON object.");
+    } catch (error) {
+      setError((error as Error).message);
+    }
   };
 
   const applyFilmText = async (text: string, label = "pasted AI film reply") => {
@@ -690,10 +848,11 @@ export function StoryFilm() {
       setStory(parsed.artifact.story);
       setPlan(parsed.artifact.plan);
       setSlots(parsed.artifact.slots as Slot[]);
-      setProjectName(parsed.artifact.name || parsed.artifact.plan.title);
+      setProjectName(slugify(parsed.artifact.name || parsed.artifact.plan.title));
       setExportSettings(parsed.artifact.exportSettings ?? DEFAULT_EXPORT_SETTINGS);
       setSel(0);
       setError("");
+      setShowArtifact(false);
       setProjectMessage(`Imported ${parsed.artifact.plan.scenes.length} scenes from the project artifact.`);
       return;
     }
@@ -826,21 +985,13 @@ export function StoryFilm() {
   };
 
   const copyFilmArtifact = async () => {
-    if (!plan) return;
-    const artifact = makeFilmArtifact(slugify(projectName || plan.title), story, plan, slots, exportSettings);
-    const text = [
-      "Edit this Astrax film project. Preserve all unrelated scene settings, subtitle timing, and code. Return the complete updated project JSON only, in one ```json block.",
-      "",
-      `REQUEST: ${filmRefineText.trim() || "(describe the project change here)"}`,
-      "",
-      "PROJECT JSON:",
-      "```json",
-      JSON.stringify(artifact, null, 2),
-      "```",
-    ].join("\n");
+    if (!story.trim() && !plan) {
+      setError("Write or paste a story before copying the Claude project prompt.");
+      return;
+    }
     try {
-      await navigator.clipboard.writeText(text);
-      setProgress("Copied the complete editable film artifact for AI editing.");
+      await navigator.clipboard.writeText(filmPrompt());
+      setProgress("Copied the complete Astrax project prompt for Claude.");
     } catch (e) { setError((e as Error).message); }
   };
 
@@ -855,6 +1006,11 @@ export function StoryFilm() {
     }
     catch (e) { setError((e as Error).message); }
     event.target.value = "";
+  };
+
+  const openProjectArtifact = () => {
+    if (!plan) setArtifactDraft(JSON.stringify(makeProjectTemplate(story, exportSettings), null, 2));
+    setShowArtifact(true);
   };
 
   const applyAsset = async (a: Asset, camera = "fly", clip = a.clips[0] ?? "") => {
@@ -959,7 +1115,13 @@ export function StoryFilm() {
     input.click();
   };
 
-  const playFilm = async (record: boolean, startAt = 0, endAt?: number) => {
+  const playFilm = async (
+    record: boolean,
+    startAt = 0,
+    endAt?: number,
+    exportLanguage?: "en-IN" | "hi-IN" | "te-IN",
+    projectAudio?: Blob,
+  ) => {
     if (!plan) return;
     const allScenesReady = plan.scenes.every((_, index) => slots[index]?.code || slots[index]?.model);
     if (!allScenesReady && record) { setError("Generate or add a 2D/3D scene for every scene before exporting the full film."); return; }
@@ -974,11 +1136,25 @@ export function StoryFilm() {
     stop.current = false; seekPlayback.current = 0; setPlaybackSecond(0); setPlaying(true); setError(""); setView("canvas");
     pausePlayback.current = false; setPaused(false); setExporting(record);
     let recorder: MediaRecorder | null = null;
+    let audioContext: AudioContext | null = null;
+    let audioDestination: MediaStreamAudioDestinationNode | null = null;
+    let projectAudioBuffer: AudioBuffer | null = null;
     const chunks: Blob[] = [];
-    let raf = 0, current = "", alpha = 1, spoken = "";
+    let raf = 0, current = "", alpha = 1;
     let frameBitmap: ImageBitmap | null = null;
     let removeFrameCapture = () => {};
     if (record) {
+      if (voiceSource === "system") {
+        setError("System speech cannot be captured in WebM. Choose bundled or ElevenLabs voices for multilingual export.");
+        setPlaying(false);
+        setExporting(false);
+        return;
+      }
+      audioContext = new AudioContext();
+      audioDestination = audioContext.createMediaStreamDestination();
+      if (projectAudio) {
+        projectAudioBuffer = await audioContext.decodeAudioData(await projectAudio.arrayBuffer());
+      }
       const out = document.createElement("canvas");
       out.width = exportSettings.width; out.height = exportSettings.height;
       const ctx = out.getContext("2d");
@@ -1009,7 +1185,9 @@ export function StoryFilm() {
         const { width, height } = out;
         ctx.fillStyle = "#000"; ctx.fillRect(0, 0, width, height);
         if (frameBitmap) {
-          const scale = Math.min(width / frameBitmap.width, height / frameBitmap.height);
+          const scale = (exportSettings.fitMode === "cover"
+            ? Math.max(width / frameBitmap.width, height / frameBitmap.height)
+            : Math.min(width / frameBitmap.width, height / frameBitmap.height)) * exportSettings.zoom;
           const drawWidth = frameBitmap.width * scale, drawHeight = frameBitmap.height * scale;
           ctx.globalAlpha = alpha;
           ctx.drawImage(frameBitmap, (width - drawWidth) / 2, (height - drawHeight) / 2, drawWidth, drawHeight);
@@ -1017,24 +1195,41 @@ export function StoryFilm() {
         }
         if (current && exportSettings.subtitles) {
           const scale = Math.min(width / 960, height / 640);
-          const fontSize = Math.round(28 * scale);
           const maxWidth = width * 0.9;
-          ctx.font = `700 ${fontSize}px sans-serif`;
+          const maxCaptionHeight = height * 0.3;
+          const bottomSafeArea = Math.max(height * 0.07, 36 * scale);
+          const wrap = (fontSize: number) => {
+            ctx.font = `700 ${Math.round(fontSize)}px sans-serif`;
+            const lines: string[] = [];
+            let line = "";
+            for (const word of current.split(/\s+/)) {
+              const candidate = line ? `${line} ${word}` : word;
+              if (line && ctx.measureText(candidate).width > maxWidth) {
+                lines.push(line);
+                line = word;
+              } else line = candidate;
+            }
+            if (line) lines.push(line);
+            return lines;
+          };
+          const requestedFontSize = Math.max(6, Math.round(28 * scale * (exportSettings.subtitleSize / 100)));
+          let fontSize = requestedFontSize;
+          let lines = wrap(fontSize);
+          let lineHeight = fontSize * 1.22;
+          while (lines.length * lineHeight > maxCaptionHeight && fontSize > 6) {
+            fontSize -= 1;
+            lines = wrap(fontSize);
+            lineHeight = fontSize * 1.22;
+          }
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
-          const words = current.split(/\s+/);
-          const lines: string[] = [];
-          let line = "";
-          for (const word of words) {
-            const candidate = line ? `${line} ${word}` : word;
-            if (line && ctx.measureText(candidate).width > maxWidth) {
-              lines.push(line);
-              line = word;
-            } else line = candidate;
-          }
-          if (line) lines.push(line);
-          const lineHeight = fontSize * 1.22;
-          const firstY = height * 0.91 - (lines.length - 1) * lineHeight;
+          const totalHeight = lines.length * lineHeight;
+          const blockTop = exportSettings.subtitlePosition === "top"
+            ? bottomSafeArea
+            : exportSettings.subtitlePosition === "middle"
+              ? (height - totalHeight) / 2
+              : height - bottomSafeArea - totalHeight;
+          const firstY = Math.max(lineHeight / 2, blockTop + lineHeight / 2);
           ctx.lineWidth = Math.max(3, fontSize * 0.18);
           ctx.lineJoin = "round";
           ctx.strokeStyle = "#000";
@@ -1055,7 +1250,9 @@ export function StoryFilm() {
         setPlaying(false); setExporting(false); setError("This browser does not support WebM video export.");
         return;
       }
-      recorder = new MediaRecorder(out.captureStream(exportSettings.fps), { mimeType });
+      const stream = out.captureStream(exportSettings.fps);
+      audioDestination.stream.getAudioTracks().forEach((track) => stream.addTrack(track));
+      recorder = new MediaRecorder(stream, { mimeType });
       recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
       recorder.onerror = () => {
         stop.current = true;
@@ -1066,6 +1263,20 @@ export function StoryFilm() {
       if (stop.current) break;
       const sc = plan.scenes[i];
       setSel(i); setProgress(`Scene ${i + 1} of ${plan.scenes.length}`);
+      let preparedNarration: Awaited<ReturnType<typeof prepareNarration>> = [];
+      if ((narrate || record) && !projectAudioBuffer) {
+        const languageLabel = exportLanguage ?? narrationLanguage;
+        setBusy(`Preparing ${languageLabel} narration for scene ${i + 1}…`);
+        try {
+          preparedNarration = await prepareNarration(sc, exportLanguage, record);
+        } catch (error) {
+          stop.current = true;
+          setError((error as Error).message);
+          setBusy("");
+          break;
+        }
+        setBusy("");
+      }
       const loaded = await runScene(s, sc.duration);
       if (!loaded) {
         stop.current = true;
@@ -1078,9 +1289,20 @@ export function StoryFilm() {
       alpha = 1; setFade(0);
       let elapsed = 0;
       let last = performance.now();
-      const total = sc.duration * 1000;
-      const talking = () => narrate && "speechSynthesis" in window && (window.speechSynthesis.speaking || window.speechSynthesis.pending);
-      while ((elapsed < total || talking()) && !stop.current) {
+      const sourceDuration = plan.scenes.reduce((sum, scene) => sum + scene.duration, 0);
+      const narrationScale = projectAudioBuffer
+        ? Math.max(1, projectAudioBuffer.duration / sourceDuration)
+        : 1;
+      const narrationEnd = preparedNarration.at(-1)?.end ?? sc.duration * narrationScale;
+      const total = Math.max(sc.duration * narrationScale, narrationEnd) * 1000;
+      let activeNarration = -1;
+      if (projectAudioBuffer && audioDestination && audioContext && i === ready[0].i) {
+        const source = audioContext.createBufferSource();
+        source.buffer = projectAudioBuffer;
+        source.connect(audioDestination);
+        source.start();
+      }
+      while (elapsed < total && !stop.current) {
         if (pausePlayback.current) {
           await sleep(80);
           last = performance.now();
@@ -1092,18 +1314,42 @@ export function StoryFilm() {
         last = now;
         const t = elapsed / 1000;
         setPlaybackSecond(t);
-        const lineIndex = sc.dialogue.reduce((found, line, index) => (line.t <= t ? index : found), -1);
-        const line = lineIndex >= 0 ? sc.dialogue[lineIndex] : undefined;
+        const lineIndex = projectAudioBuffer
+          ? sc.dialogue.reduce((found, line, index) => (line.t * narrationScale <= t ? index : found), -1)
+          : preparedNarration.findIndex((item) => item.start <= t && t < item.end);
         const nextLine = lineIndex >= 0 ? sc.dialogue[lineIndex + 1] : undefined;
-        current = line && (!nextLine || t < nextLine.t) ? line.text : "";
-        if (current !== spoken) {
-          spoken = current;
-          if (narrate && current && "speechSynthesis" in window) {
-            const u = new SpeechSynthesisUtterance(current);
-            const v = window.speechSynthesis.getVoices().find((x) => x.name === voiceName);
-            if (v) u.voice = v;
-            u.rate = voiceRate;
-            window.speechSynthesis.speak(u);
+        current = projectAudioBuffer
+          ? lineIndex >= 0 && (!nextLine || t < nextLine.t * narrationScale)
+            ? sc.dialogue[lineIndex].text
+            : ""
+          : lineIndex >= 0 ? preparedNarration[lineIndex].subtitle : "";
+        if (lineIndex !== activeNarration) {
+          activeNarration = lineIndex;
+          cancelNarration();
+          if (!projectAudioBuffer && lineIndex >= 0) {
+            const prepared = preparedNarration[lineIndex];
+            if (prepared.blob) {
+              if (record && audioContext && audioDestination) {
+                const buffer = await audioContext.decodeAudioData(await prepared.blob.arrayBuffer());
+                const source = audioContext.createBufferSource();
+                source.buffer = buffer;
+                source.connect(audioDestination);
+                source.start();
+              } else {
+                narrationUrl.current = URL.createObjectURL(prepared.blob);
+                const audio = new Audio(narrationUrl.current);
+                narrationAudio.current = audio;
+                void audio.play().catch((error) => setError((error as Error).message));
+              }
+            } else if (voiceSource === "system" && prepared.spokenText && "speechSynthesis" in window) {
+              const utterance = new SpeechSynthesisUtterance(prepared.spokenText);
+              const selected = systemVoices.find((voice) => voice.name === systemVoiceName);
+              if (selected) utterance.voice = selected;
+              utterance.lang = selected?.lang || narrationLanguage;
+              utterance.rate = voiceRate;
+              utterance.pitch = voiceStyle === "intense" ? 0.82 : voiceStyle === "cinematic" ? 0.9 : 1;
+              window.speechSynthesis.speak(utterance);
+            }
           }
         }
         setCaption(current);
@@ -1112,30 +1358,65 @@ export function StoryFilm() {
         await sleep(50);
       }
     }
-    window.speechSynthesis?.cancel();
+    cancelNarration();
     current = ""; setCaption(""); setFade(0); setPlaying(false); setPaused(false); setExporting(false); setProgress("");
     pausePlayback.current = false;
     if (recorder) {
+      await new Promise<void>((resolve) => {
       recorder.onstop = () => {
         cancelAnimationFrame(raf);
         removeFrameCapture();
         if (stop.current) return;
         if (!chunks.length) {
           setError("The browser produced an empty video. No file was downloaded.");
+          resolve();
           return;
         }
         const a = document.createElement("a");
         const url = URL.createObjectURL(new Blob(chunks, { type: "video/webm" }));
         a.href = url;
-        a.download = `${plan.title.replace(/\W+/g, "-").toLowerCase() || "film"}.webm`;
+        a.download = `${plan.title.replace(/\W+/g, "-").toLowerCase() || "film"}-${(exportLanguage ?? narrationLanguage).replace("-", "").toLowerCase()}.webm`;
         a.click();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
+        resolve();
       };
       if (recorder.state === "recording") recorder.stop();
+      else resolve();
+      });
+      await audioContext?.close();
     }
     cancelAnimationFrame(raf);
     if (recorder?.state !== "recording") removeFrameCapture();
     if (!stop.current) setPlaybackSecond(0);
+  };
+
+  const exportMultilingualFilm = async () => {
+    if (voiceSource === "system") {
+      setError("Choose bundled or ElevenLabs voices before exporting three narrated videos. Windows system speech cannot be captured into WebM.");
+      return;
+    }
+    try {
+      for (const language of ["en-IN", "hi-IN", "te-IN"] as const) {
+        if (stop.current) break;
+        setProgress(`Exporting ${language} narrated WebM…`);
+        const languageId = language.startsWith("hi") ? "hindi" : language.startsWith("te") ? "telugu" : "english";
+        const spoken = plan.scenes.flatMap((scene) => {
+          if (languageId === "english") return scene.dialogue.map((line) => line.text);
+          const translated = scene.narration?.[languageId];
+          if (translated?.length === scene.dialogue.length) return translated;
+          throw new Error(`Scene "${scene.title}" is missing its ${languageId} narration track.`);
+        });
+        const projectAudio = voiceSource === "elevenlabs"
+          ? await synthesizeElevenLabsNarration(elevenLabsVoiceId, spoken.join("\n\n"), voiceStyle)
+          : undefined;
+        await playFilm(true, 0, undefined, language, projectAudio);
+      }
+    } catch (error) {
+      setError((error as Error).message);
+      setPlaying(false);
+      setExporting(false);
+    }
+    setProgress("");
   };
 
   useEffect(() => {
@@ -1290,7 +1571,7 @@ export function StoryFilm() {
         <div className="film-project-bar">
           <div className="film-project-bar-head">
             <strong><FileJson size={16} /> Project</strong>
-            <button className="button secondary compact" title="Replace the entire workspace with editable project JSON" aria-label="Flip entire project to JSON" disabled={!plan} onClick={() => setShowArtifact(true)}><Braces size={15} /> Project JSON</button>
+            <button className="button secondary compact" title="Open, paste, or generate the complete Astrax project JSON" aria-label="Open project JSON" onClick={openProjectArtifact}><Braces size={15} /> Project JSON</button>
           </div>
           <div className="film-project-controls">
               <input placeholder="Project name" value={projectName} onChange={(e) => setProjectName(e.target.value)} />
@@ -1302,7 +1583,7 @@ export function StoryFilm() {
               <button className="icon-button danger" title="Delete project" aria-label="Delete project" disabled={!projectName || !!busy} onClick={removeProject}><Trash2 size={16} /></button>
               <button className="button secondary compact" title="Download the editable Astrax project JSON" disabled={!plan || !!busy} onClick={downloadFilmArtifact}><Download size={14} /> JSON</button>
               <button className="button secondary compact" title="Download the project ZIP with available 3D assets" disabled={!plan || !!busy} onClick={() => void downloadFilmBundle()}><Download size={14} /> ZIP</button>
-              <button className="icon-button" title="Copy artifact for AI" aria-label="Copy artifact for AI" disabled={!plan || !!busy} onClick={copyFilmArtifact}><Copy size={16} /></button>
+              <button className="icon-button" title="Copy complete Claude project prompt" aria-label="Copy Claude project prompt" disabled={(!plan && !story.trim()) || !!busy} onClick={copyFilmArtifact}><Copy size={16} /></button>
               <button className="button secondary compact" disabled={!!busy} onClick={() => artifactFile.current?.click()}><Upload size={14} /> Import</button>
               <input ref={artifactFile} type="file" accept=".json,.txt,.zip,.astrax.json" hidden onChange={importFilmFile} />
               {projectMessage && <small>{projectMessage}</small>}
@@ -1311,9 +1592,13 @@ export function StoryFilm() {
         {!plan ? (
           <div className="film-empty">
             <h2>Story → Film</h2>
-            <p>1. Write your story and split it into scenes.</p>
-            <p>2. For each scene, copy the Claude prompt, get the code from claude.ai, and paste it back.</p>
-            <p>3. Refine with the free models, edit subtitles and timing, then play or record the film.</p>
+            <p>1. Write or paste the complete story.</p>
+            <p>2. Copy the Claude project prompt and paste it into Claude.</p>
+            <p>3. Import Claude's single project JSON, then preview or export immediately.</p>
+            <div className="film-row">
+              <button className="button primary" disabled={!story.trim() || !!busy} onClick={() => void copyFilm()}><Copy size={15} /> Copy Claude project prompt</button>
+              <button className="button secondary" onClick={openProjectArtifact}><Braces size={15} /> Open/paste project JSON</button>
+            </div>
           </div>
         ) : (
           <>
@@ -1325,13 +1610,11 @@ export function StoryFilm() {
               <div className="film-toolbar-menu">
                 {progress && <span className="film-note">{progress}</span>}
                 <details className="film-ai-menu">
-                  <summary title="Create a Claude prompt from the selected scenes, then paste Claude's response"><Sparkles size={16} className="claude-spark" /> Claude prompt</summary>
+                  <summary title="Create the complete import-ready Claude project prompt"><Sparkles size={16} className="claude-spark" /> Claude project</summary>
                   <div>
-                    <select value={batch} onChange={(e) => setBatch(Number(e.target.value))} title="Scenes per Claude prompt">
-                      <option value={0}>All remaining scenes</option><option value={1}>1 scene per prompt</option><option value={2}>2 scenes per prompt</option><option value={3}>3 scenes per prompt</option><option value={4}>4 scenes per prompt</option>
-                    </select>
-                    <button className="button secondary compact" onClick={copyFilm}><Copy size={14} /> Copy Claude prompt{pending().length ? ` (${nextBatch().map((i) => i + 1).join(", ")})` : ""}</button>
-                    <button className="button secondary compact" onClick={pasteFilm}><Upload size={14} /> Paste Claude reply</button>
+                    <button className="button secondary compact" onClick={() => void copyFilm()}><Copy size={14} /> Copy full project prompt</button>
+                    <button className="button secondary compact" onClick={pasteFilm}><Upload size={14} /> Paste project JSON</button>
+                    <button className="button secondary compact" onClick={openProjectArtifact}><Braces size={14} /> Open project JSON</button>
                   </div>
                 </details>
               </div>
@@ -1362,11 +1645,44 @@ export function StoryFilm() {
               ) : (
                 <div className="export-control-front">
                   <label>Video size
-                    <select value={`${exportSettings.width}x${exportSettings.height}`} onChange={(event) => updateExportSettings(event.target.value)}>
+                    <select
+                      value={["960x640", "1280x720", "1920x1080", "1920x820", "1080x1080", "1080x1920"].includes(`${exportSettings.width}x${exportSettings.height}`)
+                        ? `${exportSettings.width}x${exportSettings.height}`
+                        : "custom"}
+                      onChange={(event) => event.target.value !== "custom" && updateExportSettings(event.target.value)}
+                    >
                       <option value="960x640">960 × 640 (standard)</option>
-                      <option value="1280x720">1280 × 720 (HD)</option>
-                      <option value="1920x1080">1920 × 1080 (Full HD)</option>
+                      <option value="1280x720">1280 × 720 (16:9 HD)</option>
+                      <option value="1920x1080">1920 × 1080 (16:9 Full HD)</option>
+                      <option value="1920x820">1920 × 820 (wide cinematic)</option>
+                      <option value="1080x1080">1080 × 1080 (square)</option>
+                      <option value="1080x1920">1080 × 1920 (vertical reel)</option>
+                      <option value="custom" disabled>Custom</option>
                     </select>
+                  </label>
+                  <label>Width
+                    <input type="number" min={64} max={7680} step={2} value={exportSettings.width}
+                      onChange={(event) => setExportSettings((current) => ({ ...current, width: Number(event.target.value) }))}
+                      onBlur={(event) => setExportSettings((current) => ({ ...current, width: Math.min(7680, Math.max(64, Math.round(Number(event.target.value)) || 960)) }))} />
+                  </label>
+                  <label>Height
+                    <input type="number" min={64} max={4320} step={2} value={exportSettings.height}
+                      onChange={(event) => setExportSettings((current) => ({ ...current, height: Number(event.target.value) }))}
+                      onBlur={(event) => setExportSettings((current) => ({ ...current, height: Math.min(4320, Math.max(64, Math.round(Number(event.target.value)) || 640)) }))} />
+                  </label>
+                  <label>Framing
+                    <select value={exportSettings.fitMode} onChange={(event) => setExportSettings((current) => ({
+                      ...current,
+                      fitMode: event.target.value as FilmExportSettings["fitMode"],
+                    }))}>
+                      <option value="cover">Fill / crop</option>
+                      <option value="contain">Fit / black bars</option>
+                    </select>
+                  </label>
+                  <label>Animation zoom
+                    <input type="range" min={0.5} max={2} step={0.05} value={exportSettings.zoom}
+                      onChange={(event) => setExportSettings((current) => ({ ...current, zoom: Number(event.target.value) }))} />
+                    <span>{Math.round(exportSettings.zoom * 100)}%</span>
                   </label>
                   <label>Frame rate
                     <select value={exportSettings.fps} onChange={(event) => setExportSettings((current) => ({ ...current, fps: Number(event.target.value) as FilmExportSettings["fps"] }))}>
@@ -1374,17 +1690,38 @@ export function StoryFilm() {
                     </select>
                   </label>
                   <label><input type="checkbox" checked={exportSettings.subtitles} onChange={(event) => setExportSettings((current) => ({ ...current, subtitles: event.target.checked }))} /> Burn subtitles</label>
+                  <label>Subtitle size
+                    <input type="range" min={50} max={160} step={5} value={exportSettings.subtitleSize}
+                      onChange={(event) => setExportSettings((current) => ({ ...current, subtitleSize: Number(event.target.value) }))} />
+                    <span>{exportSettings.subtitleSize}%</span>
+                  </label>
+                  <label>Subtitle position
+                    <select value={exportSettings.subtitlePosition} onChange={(event) => setExportSettings((current) => ({
+                      ...current,
+                      subtitlePosition: event.target.value as FilmExportSettings["subtitlePosition"],
+                    }))}>
+                      <option value="top">Top</option>
+                      <option value="middle">Middle</option>
+                      <option value="bottom">Bottom</option>
+                    </select>
+                  </label>
                   <span className="resolution-badge">{exportSettings.width} × {exportSettings.height}</span>
-                  <small>Preview aspect ratio and WebM pixels update together.</small>
+                  <small>Fill/crop keeps the frame full. Lower zoom reveals more; higher zoom enlarges the subject.</small>
                 </div>
               )}
             </details>
 
             <div ref={stagePanel} className={`film-stage-panel ${fullscreen ? "is-fullscreen" : ""}`}>
-              <div className="film-stage" style={{ display: view === "canvas" ? "block" : "none", aspectRatio: `${exportSettings.width} / ${exportSettings.height}` }}>
+              <div className="film-stage" style={{
+                display: view === "canvas" ? "block" : "none",
+                aspectRatio: `${exportSettings.width} / ${exportSettings.height}`,
+                "--film-ratio": exportSettings.width / exportSettings.height,
+              } as CSSProperties}>
                 <iframe ref={frame} src="/preview.html?v=3" title="film preview" sandbox="allow-scripts" />
                 <div className="film-fade" style={{ opacity: fade }} />
-                {caption && <div className="film-caption">{caption}</div>}
+                {caption && <div className={`film-caption subtitle-${exportSettings.subtitlePosition}`} style={{
+                  "--subtitle-scale": exportSettings.subtitleSize / 100,
+                } as CSSProperties}>{caption}</div>}
                 <span className="film-canvas-badge">{exportSettings.width}×{exportSettings.height}</span>
                 <div className="film-playback-transport" aria-label="Video playback controls">
                   <button className="icon-button" title="Rewind to start" aria-label="Rewind to start" disabled={playing || !readyCount} onClick={() => playFilm(false, 0)}><SkipBack size={18} /></button>
@@ -1399,7 +1736,7 @@ export function StoryFilm() {
                   <span className="film-time">{playbackSecond.toFixed(1)} / {scene?.duration ?? 0}s</span>
                   <span className="transport-hint">Space · ←/→ 10s</span>
                   <button className="icon-button" title="Fullscreen canvas" aria-label="Fullscreen canvas" onClick={toggleFullscreen}>{fullscreen ? <Minimize2 size={17} /> : <Maximize2 size={17} />}</button>
-                  <button className="icon-button" title="Export full WebM" aria-label="Export full WebM" disabled={playing || !allScenesReady} onClick={() => playFilm(true, 0)}><Download size={16} /></button>
+                  <button className="icon-button" title="Export English, Hindi, and Telugu WebMs with narration" aria-label="Export multilingual narrated WebMs" disabled={playing || !allScenesReady} onClick={() => void exportMultilingualFilm()}><Download size={16} /></button>
                 </div>
                 {previewError && (
                   <div className="film-preview-error" role="alert">
@@ -1476,18 +1813,79 @@ export function StoryFilm() {
                   <label title="Stretch or compress the animation so one loop fits this scene's duration">
                     <input type="checkbox" checked={fitAnimation} onChange={(e) => setFitAnimation(e.target.checked)} /> Fit animation
                   </label>
-                  <label title="Read subtitles aloud during playback; narration is not included in WebM">
-                    <input type="checkbox" checked={narrate} onChange={(e) => { setNarrate(e.target.checked); if (!e.target.checked) window.speechSynthesis?.cancel(); }} /> Narrate
+                  <label title="Use a translated Hindi/Telugu narration track while keeping English subtitles; narration is not included in WebM">
+                    <input type="checkbox" checked={narrate} onChange={(e) => { setNarrate(e.target.checked); if (!e.target.checked) cancelNarration(); }} /> Narrate
                   </label>
                   {narrate && (
                     <>
-                      <select value={voiceName} onChange={(e) => setVoiceName(e.target.value)} title="Voice">
-                        <option value="">Default voice</option>
-                        {voices.map((v) => <option key={v.name} value={v.name}>{v.name}</option>)}
+                      <select value={voiceSource} onChange={(e) => setVoiceSource(e.target.value as typeof voiceSource)} title="Narration voice source">
+                        <option value="bundled">Bundled offline voices</option>
+                        <option value="system">Microsoft / Windows voices</option>
+                        <option value="elevenlabs">ElevenLabs</option>
                       </select>
+                      <select value={narrationLanguage} onChange={(e) => {
+                        const language = e.target.value;
+                        setNarrationLanguage(language);
+                        setVoiceName(language.startsWith("hi") ? "hindi" : language.startsWith("te") ? "telugu" : "english");
+                      }} title="Narration language">
+                        <option value="en-IN">English</option>
+                        <option value="hi-IN">Hindi</option>
+                        <option value="te-IN">Telugu</option>
+                      </select>
+                      {voiceSource === "elevenlabs" ? (
+                        <>
+                          {elevenLabsVoices.length > 0 && (
+                            <select value={elevenLabsVoiceId} onChange={(e) => setElevenLabsVoiceId(e.target.value)} title="ElevenLabs voice">
+                              {elevenLabsVoices.map((voice) => (
+                                <option key={voice.id} value={voice.id}>
+                                  {voice.name}{voice.category ? ` · ${voice.category}` : ""}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                          <input
+                            value={elevenLabsVoiceId}
+                            onChange={(e) => setElevenLabsVoiceId(e.target.value.trim())}
+                            placeholder="Paste ElevenLabs voice ID"
+                            title="ElevenLabs voice ID"
+                          />
+                        </>
+                      ) : voiceSource === "bundled" ? (
+                        <select value={voiceName} onChange={(e) => {
+                          const voice = e.target.value as BundledVoice["id"];
+                          setVoiceName(voice);
+                          setNarrationLanguage(voice === "hindi" ? "hi-IN" : voice === "telugu" ? "te-IN" : "en-IN");
+                        }} title="Bundled offline storytelling voice">
+                          {voices.map((v) => <option key={v.id} value={v.id} disabled={!v.available}>{v.label}</option>)}
+                        </select>
+                      ) : (
+                        <select value={systemVoiceName} onChange={(e) => setSystemVoiceName(e.target.value)} title="Installed Microsoft voice">
+                          <option value="">Windows default for {narrationLanguage}</option>
+                          {systemVoices
+                            .filter((voice) => voice.lang.toLowerCase().startsWith(narrationLanguage.slice(0, 2).toLowerCase()))
+                            .map((voice) => (
+                              <option key={`${voice.name}-${voice.lang}`} value={voice.name}>
+                                {voice.name} ({voice.lang})
+                              </option>
+                            ))}
+                        </select>
+                      )}
                       <label>Rate <input type="number" min={0.6} max={1.6} step={0.1} value={voiceRate} onChange={(e) => setVoiceRate(Number(e.target.value) || 1)} style={{ width: 60 }} /></label>
+                      <select value={voiceStyle} onChange={(e) => setVoiceStyle(e.target.value as typeof voiceStyle)} title="Storytelling delivery">
+                        <option value="documentary">Documentary</option>
+                        <option value="cinematic">Cinematic</option>
+                        <option value="intense">Intense</option>
+                      </select>
                     </>
                   )}
+                  {narrate && <small>
+                    {voiceSource === "bundled"
+                      ? "Uses bundled offline voices included in the installer."
+                      : voiceSource === "system"
+                        ? "Uses installed Microsoft/Windows speech voices. Install additional language voices in Windows Settings."
+                        : elevenLabsError || "Uses ElevenLabs for expressive multilingual narration. API key and usage stay in your ElevenLabs account."}
+                    {" "}Narration is preview-only and is not yet mixed into WebM.
+                  </small>}
                 </div>
                   </div>
                 </details>
@@ -1518,8 +1916,8 @@ export function StoryFilm() {
                     <button className="icon-button" title="Copy a detailed Claude code-refine prompt" aria-label="Copy Claude code-refine prompt" disabled={!!busy} onClick={copySceneRefinePrompt}><Copy size={16} /></button>
                   </div>
                   <button className="button primary compact" title="Generate this scene with the configured AI models" disabled={!!busy || playing} onClick={autoGenerate}><WandSparkles size={15} /> Generate</button>
-                  <button className="button secondary compact" title="Copy a Claude prompt for this scene" onClick={copyPrompt}><Copy size={14} /> Copy prompt</button>
-                  <button className="button secondary compact" title="Paste Claude's code or model reply for this scene" onClick={paste}><Upload size={14} /> Paste reply</button>
+                  <button className="button secondary compact" title="Copy a complete Claude project prompt focused on this scene" onClick={copyPrompt}><Copy size={14} /> Copy project prompt</button>
+                  <button className="button secondary compact" title="Import an older single-scene code or model reply" onClick={paste}><Upload size={14} /> Paste legacy reply</button>
                   </div>
                 </details>
 
@@ -1585,20 +1983,20 @@ export function StoryFilm() {
           </>
         )}
       </section>
-      {showArtifact && plan && (
+      {showArtifact && (
         <div className="project-artifact-workspace" role="dialog" aria-modal="true" aria-label="Entire project JSON">
           <header>
             <div>
               <small>Entire film workspace</small>
               <h2>Project artifact JSON</h2>
-              <p>All scenes, code, subtitles, story, models, and export settings. Applying replaces the whole project.</p>
+              <p>Paste the single JSON returned by Claude. Applying creates or replaces the complete film project; a project name and prior scene split are not required.</p>
             </div>
             <button className="button secondary compact" title="Return to the complete visual workspace" onClick={() => setShowArtifact(false)}>Back to editor</button>
           </header>
           <TextEditor label="Entire project artifact JSON" className="project-artifact-editor" minRows={34} value={artifactDraft} onChange={setArtifactDraft} spellCheck={false} />
           <footer>
             <span>Ctrl+F to find · Ctrl+H to replace</span>
-            <button className="button primary" onClick={() => void applyArtifactDraft()}>Apply entire project JSON</button>
+            <button className="button primary" onClick={() => void applyArtifactDraft()}>Import / apply project JSON</button>
           </footer>
         </div>
       )}

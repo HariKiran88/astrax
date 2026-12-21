@@ -6,7 +6,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from dotenv import load_dotenv, set_key, unset_key
 
@@ -16,8 +16,11 @@ load_dotenv(ENV_FILE)
 
 from .providers import FREE_GEMINI_MODELS, GROQ_CODE_MODELS, G4FProvider, GeminiProvider, ProviderPool, configured_providers, discover_gemini_models, discover_groq_models, get_provider  # noqa: E402
 from .scene_planner import plan_scene, visual_catalog  # noqa: E402
-from .schemas import FilmProject, GenerateRequest, ModelDownloadRequest, ModelFindRequest, ProviderError, ProviderSettingsUpdate, RefineRequest, ScenePlanRequest, SceneValidationRequest, SketchResult, StoryImportRequest, StoryRefineRequest, StoryRequest  # noqa: E402
+from .schemas import ElevenLabsSynthesisRequest, FilmProject, GenerateRequest, ModelDownloadRequest, ModelFindRequest, NarrationTranslationRequest, ProviderError, ProviderSettingsUpdate, RefineRequest, ScenePlanRequest, SceneValidationRequest, SketchResult, StoryImportRequest, StoryRefineRequest, StoryRequest, VoiceSynthesisRequest  # noqa: E402
 from . import models as sketchfab  # noqa: E402
+from . import voice_service  # noqa: E402
+from . import elevenlabs_service  # noqa: E402
+from . import narration_cache  # noqa: E402
 from .story import MODEL_CATALOG, fallback_story, normalize_story, with_prompts  # noqa: E402
 from .visual_service import reference_catalog, validate_scene_graph  # noqa: E402
 
@@ -100,11 +103,16 @@ def update_settings(request: ProviderSettingsUpdate) -> dict:
         "GROQ_MODEL": request.groqModel,
         "ANTHROPIC_API_KEY": request.anthropicApiKey,
         "ANTHROPIC_MODEL": request.anthropicModel,
+        "ELEVENLABS_API_KEY": request.elevenlabsApiKey,
+        "SKETCHFAB_TOKEN": request.sketchfabApiKey,
         "STUDIO_PROVIDER_PRIORITY": request.priority,
         "STUDIO_GENERATION_PROVIDER": request.generationProvider,
         "STUDIO_REFINEMENT_PROVIDER": request.refinementProvider,
     }
-    clear_keys = {f"{item.upper()}_API_KEY" for item in request.clearKeys}
+    clear_keys = {
+        "SKETCHFAB_TOKEN" if item == "sketchfab" else f"{item.upper()}_API_KEY"
+        for item in request.clearKeys
+    }
     for name, value in updates.items():
         if name in clear_keys:
             unset_key(str(env_path), name, quote_mode="never")
@@ -121,6 +129,131 @@ def routing() -> dict:
         "generation": os.getenv("STUDIO_GENERATION_PROVIDER", "gemini"),
         "refinement": os.getenv("STUDIO_REFINEMENT_PROVIDER", "gemini"),
     }
+
+
+@app.get("/api/voices")
+def bundled_voices() -> dict:
+    return {"voices": voice_service.catalog()}
+
+
+@app.get("/api/voices/elevenlabs")
+def elevenlabs_voices() -> dict:
+    try:
+        return {"voices": elevenlabs_service.voices()}
+    except elevenlabs_service.ElevenLabsError as error:
+        raise HTTPException(status_code=401, detail=str(error)) from error
+
+
+@app.post("/api/voices/elevenlabs/synthesize")
+def synthesize_elevenlabs_voice(request: ElevenLabsSynthesisRequest) -> Response:
+    cached = narration_cache.read(
+        "elevenlabs", request.voiceId, request.style, 1, request.text, "mp3"
+    )
+    if cached is not None:
+        return Response(content=cached, media_type="audio/mpeg", headers={"X-Narration-Cache": "hit"})
+    try:
+        audio = elevenlabs_service.synthesize(request.voiceId, request.text, request.style)
+    except elevenlabs_service.ElevenLabsError as error:
+        raise HTTPException(status_code=502, detail=str(error)) from error
+    narration_cache.write(
+        "elevenlabs", request.voiceId, request.style, 1, request.text, "mp3", audio
+    )
+    return Response(content=audio, media_type="audio/mpeg", headers={"X-Narration-Cache": "miss"})
+
+
+@app.post("/api/voices/translate")
+def translate_narration(request: NarrationTranslationRequest) -> dict:
+    language_name = "Hindi" if request.language == "hindi" else "Telugu"
+    cache_key = (request.language, tuple(request.lines))
+    cached = _TRANSLATION_CACHE.get(cache_key)
+    if cached is not None:
+        return {"language": request.language, "lines": list(cached)}
+    failures = []
+
+    def decode(lines: list[str]) -> list[str]:
+        prompt = (
+            f"Translate these English narration lines into natural, gripping {language_name}. "
+            "Keep the meaning, names, numbers, order, and emotional delivery. Use native spoken "
+            f"{language_name}; do not transliterate English words with a {language_name} accent. "
+            "Return ONLY a JSON array of strings with exactly the same item count.\n\n"
+            + json.dumps(lines, ensure_ascii=False)
+        )
+        for attempt in range(2):
+            try:
+                result = ProviderPool().translate_narration(prompt)
+                raw = result.code.strip()
+                translated = None
+                for match in re.finditer(r"\[", raw):
+                    try:
+                        candidate, _ = json.JSONDecoder().raw_decode(raw[match.start() :])
+                    except json.JSONDecodeError:
+                        continue
+                    if isinstance(candidate, list):
+                        translated = candidate
+                        break
+                if translated is None:
+                    raise ValueError(
+                        f"{result.provider}/{result.model} returned no JSON array"
+                    )
+                if not isinstance(translated, list) or len(translated) != len(lines):
+                    raise ValueError(
+                        f"{result.provider}/{result.model} returned {len(translated) if isinstance(translated, list) else 'a non-array'} "
+                        f"items for {len(lines)} source lines"
+                    )
+                output = [str(item).strip() for item in translated]
+                if not all(output):
+                    raise ValueError("The translation contained an empty line.")
+                return output
+            except ProviderError:
+                raise
+            except (ValueError, json.JSONDecodeError) as error:
+                failures.append(f"attempt {attempt + 1}: {error}")
+        raise ValueError("; ".join(failures[-2:]))
+
+    try:
+        try:
+            lines = decode(request.lines)
+        except ValueError as batch_error:
+            failures.append(f"batch fallback: {batch_error}")
+            lines = [decode([line])[0] for line in request.lines]
+        _TRANSLATION_CACHE[cache_key] = tuple(lines)
+        return {"language": request.language, "lines": lines}
+    except (ProviderError, ValueError) as error:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Could not translate narration into {language_name}: {'; '.join(failures[-4:]) or error}",
+        ) from error
+
+
+_TRANSLATION_CACHE: dict[tuple[str, tuple[str, ...]], tuple[str, ...]] = {}
+
+
+@app.post("/api/voices/synthesize")
+def synthesize_voice(request: VoiceSynthesisRequest) -> Response:
+    cached = narration_cache.read(
+        "bundled", request.voice, request.style, request.rate, request.text, "wav"
+    )
+    if cached is not None:
+        return Response(
+            content=cached,
+            media_type="audio/wav",
+            headers={"X-Narration-Cache": "hit"},
+        )
+    try:
+        audio = voice_service.synthesize(request.voice, request.text, request.rate, request.style)
+    except voice_service.VoiceError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    narration_cache.write(
+        "bundled", request.voice, request.style, request.rate, request.text, "wav", audio
+    )
+    return Response(
+        content=audio,
+        media_type="audio/wav",
+        headers={
+            "Content-Disposition": 'inline; filename="astrax-narration.wav"',
+            "X-Narration-Cache": "miss",
+        },
+    )
 
 
 @app.get("/api/visual-library")

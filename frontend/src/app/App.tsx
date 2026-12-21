@@ -29,6 +29,7 @@ import type { HistoryEntry, ProviderHealth, ScenePlan, SketchResult, VisualLibra
 const PREVIEW_CHANNEL = "p5-brush-preview";
 const initialEntries = [starter];
 const CONTROL_DOCK_KEY = "brushbloom-control-dock";
+const STUDIO_THEME_KEY = "astrax-theme";
 const PIPELINE_STAGES = [
   { id: "brief", label: "Read prompt", detail: "Subject, viewpoint, mood" },
   { id: "plan", label: "Plan scene", detail: "Layers, camera, story beats" },
@@ -48,6 +49,10 @@ type DockLayout = {
 };
 
 export default function App() {
+  const [theme, setTheme] = useState<"light" | "midnight" | "cinematic">(() => {
+    const saved = localStorage.getItem(STUDIO_THEME_KEY);
+    return saved === "midnight" || saved === "cinematic" ? saved : "light";
+  });
   const [prompt, setPrompt] = useState("");
   const [feedback, setFeedback] = useState("");
   const [refineFocus, setRefineFocus] = useState("");
@@ -113,6 +118,8 @@ export default function App() {
   const [groqModels, setGroqModels] = useState<string[]>([]);
   const [settingsBusy, setSettingsBusy] = useState(false);
   const [providerKeys, setProviderKeys] = useState({
+    elevenlabsApiKey: "",
+    sketchfabApiKey: "",
     geminiApiKey: "",
     openaiApiKey: "",
     openrouterApiKey: "",
@@ -142,6 +149,11 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem(CONTROL_DOCK_KEY, JSON.stringify(dockLayout));
   }, [dockLayout]);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem(STUDIO_THEME_KEY, theme);
+  }, [theme]);
 
   useEffect(() => {
     const onMove = (event: PointerEvent) => {
@@ -397,6 +409,8 @@ export default function App() {
           providers: saved.providers,
         });
       setProviderKeys({
+        elevenlabsApiKey: "",
+        sketchfabApiKey: "",
         geminiApiKey: "",
         anthropicApiKey: "",
         openaiApiKey: "",
@@ -733,6 +747,14 @@ function draw() {
           <button className={tab === "sketch" ? "active" : ""} onClick={() => setTab("sketch")}>Sketch</button>
           <button className={tab === "film" ? "active" : ""} onClick={() => setTab("film")}>Story → Film</button>
         </nav>
+        <label className="theme-picker" title="Application theme">
+          <span>Theme</span>
+          <select value={theme} onChange={(event) => setTheme(event.target.value as typeof theme)}>
+            <option value="light">Light studio</option>
+            <option value="midnight">Midnight</option>
+            <option value="cinematic">Cinematic warm</option>
+          </select>
+        </label>
         <div className="topbar-actions" style={tab === "film" ? { display: "none" } : undefined}>
           <span className={`preview-chip status-${previewStatus}`}>
             <span />
@@ -1285,6 +1307,20 @@ function draw() {
             <div className="key-grid">
               {[
                 [
+                  "elevenlabsApiKey",
+                  "ElevenLabs voiceover",
+                  "Expressive multilingual narration; usage is billed to your ElevenLabs account",
+                  "https://elevenlabs.io/app/settings/api-keys",
+                  "Paste your API key. Astrax stores it locally and only sends narration text to ElevenLabs when that voice source is selected.",
+                ],
+                [
+                  "sketchfabApiKey",
+                  "Sketchfab",
+                  "Required to search, download, and inspect Sketchfab models",
+                  "https://sketchfab.com/settings/password",
+                  "Paste your Sketchfab API token. Astrax stores it locally and never includes it in project artifacts.",
+                ],
+                [
                   "geminiApiKey",
                   "Gemini / Google AI Studio",
                   "Free tier available",
@@ -1338,8 +1374,8 @@ function draw() {
                     }))}
                   />
                   <small className="provider-help">{help}</small>
-                  <span className="model-label">Model</span>
-                  {field === "geminiApiKey" ? (
+                  {!["elevenlabsApiKey", "sketchfabApiKey"].includes(field) && <span className="model-label">Model</span>}
+                  {field === "elevenlabsApiKey" || field === "sketchfabApiKey" ? null : field === "geminiApiKey" ? (
                     <select
                       className="settings-input model-input"
                       value={providerModels.geminiModel}

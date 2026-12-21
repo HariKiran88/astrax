@@ -1,7 +1,7 @@
 {
   "name": "astrax",
   "productName": "Astrax",
-  "version": "0.1.1",
+  "version": "0.1.3",
   "private": true,
   "description": "AI animation studio: turn stories into p5.js films with narration",
   "author": "HariKiran88",
@@ -28,12 +28,14 @@
     "extraResources": [
       { "from": "../build/server/astrax-server", "to": "server" },
       { "from": "../shared", "to": "shared" },
+      { "from": "../backend/voices", "to": "voices" },
       { "from": "../frontend/dist", "to": "frontend/dist" },
       { "from": "../frontend/public/templates", "to": "frontend/public/templates" }
     ],
     "win": {
       "target": [{ "target": "nsis", "arch": ["x64"] }],
-      "icon": "icon.ico"
+      "icon": "icon.ico",
+      "signAndEditExecutable": false
     },
     "nsis": {
       "oneClick": false,

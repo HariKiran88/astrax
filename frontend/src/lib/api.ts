@@ -60,11 +60,21 @@ export const clearAssets = (): Promise<{ assets: Asset[] }> => models("DELETE", 
 export type FilmScene = {
   title: string; summary: string; duration: number; transition: string;
   dialogue: { t: number; text: string }[]; claudePrompt: string;
+  narration?: { hindi?: string[]; telugu?: string[] };
   model?: { id: string; label: string; url: string } | null;
   direction?: string; search?: string[];
 };
 export type FilmPlan = { title: string; scenes: FilmScene[]; provider?: string; model?: string; catalog?: { id: string; label: string; url: string }[] };
-export type FilmExportSettings = { width: 960 | 1280 | 1920; height: 640 | 720 | 1080; fps: 24 | 30 | 60; subtitles: boolean };
+export type FilmExportSettings = {
+  width: number;
+  height: number;
+  fps: 24 | 30 | 60;
+  subtitles: boolean;
+  subtitleSize: number;
+  subtitlePosition: "top" | "middle" | "bottom";
+  fitMode: "contain" | "cover";
+  zoom: number;
+};
 export type FilmProject = {
   name: string;
   story: string;
@@ -72,6 +82,87 @@ export type FilmProject = {
   slots: { code: string; status: string; model?: { url: string; clip: string; camera: string; clips?: string[] } }[];
   exportSettings?: FilmExportSettings;
 };
+export type BundledVoice = {
+  id: "english" | "hindi" | "telugu";
+  label: string;
+  language: string;
+  license: string;
+  available: boolean;
+};
+export type ElevenLabsVoice = {
+  id: string;
+  name: string;
+  category: string;
+  labels: Record<string, string>;
+};
+
+export async function listBundledVoices(): Promise<BundledVoice[]> {
+  const response = await fetch("/api/voices");
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(payload.detail || "Could not load bundled narration voices.");
+  return payload.voices ?? [];
+}
+
+export async function synthesizeNarration(
+  voice: BundledVoice["id"],
+  text: string,
+  rate: number,
+  style: "documentary" | "cinematic" | "intense" = "cinematic",
+): Promise<Blob> {
+  const response = await fetch("/api/voices/synthesize", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ voice, text, rate, style }),
+  });
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({}));
+    throw new Error(payload.detail || "Could not synthesize bundled narration.");
+  }
+  return response.blob();
+}
+
+export async function listElevenLabsVoices(): Promise<ElevenLabsVoice[]> {
+  const response = await fetch("/api/voices/elevenlabs");
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(payload.detail || "Could not load ElevenLabs voices.");
+  return payload.voices ?? [];
+}
+
+export async function synthesizeElevenLabsNarration(
+  voiceId: string,
+  text: string,
+  style: "documentary" | "cinematic" | "intense",
+): Promise<Blob> {
+  const response = await fetch("/api/voices/elevenlabs/synthesize", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ voiceId, text, style }),
+  });
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({}));
+    throw new Error(payload.detail || "Could not synthesize ElevenLabs narration.");
+  }
+  return response.blob();
+}
+
+export async function translateNarration(
+  language: "hindi" | "telugu",
+  lines: string[],
+): Promise<string[]> {
+  const response = await fetch("/api/voices/translate", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ language, lines }),
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(payload.detail || `Could not translate narration into ${language}.`);
+  }
+  if (!Array.isArray(payload.lines) || payload.lines.length !== lines.length) {
+    throw new Error("The narration translation was incomplete.");
+  }
+  return payload.lines;
+}
 
 export const listProjects = (): Promise<{ projects: { name: string; title: string; updated: number }[] }> =>
   models("GET", "/api/projects");

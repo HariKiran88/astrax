@@ -65,6 +65,12 @@ The same backend and web UI run as a Docker Space (see `Dockerfile`). Add API ke
 secrets (`GEMINI_API_KEY`, `GROQ_API_KEY`, ...). Spaces are shared and have no local disk
 persistence, so saved projects are lost on restart.
 
+# Try the bundled example
+
+Open **Story → Film** and load `examples/arin-and-the-dragon.txt` to create a
+full sample project. A matching project JSON can include separate `dialogue`
+English subtitles plus optional `narration.hindi` and `narration.telugu` tracks.
+
 ## Licence
 
 MIT. Bundled p5.js and p5.brush keep their own licences.

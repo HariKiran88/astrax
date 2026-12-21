@@ -22,7 +22,10 @@ export type ParsedFilmReply = {
   modelSearchTerms: string[];
 };
 
-const DEFAULT_EXPORT_SETTINGS: FilmExportSettings = { width: 960, height: 640, fps: 30, subtitles: true };
+const DEFAULT_EXPORT_SETTINGS: FilmExportSettings = {
+  width: 960, height: 640, fps: 30, subtitles: true, subtitleSize: 100,
+  subtitlePosition: "bottom", fitMode: "cover", zoom: 1,
+};
 
 function extractJsonObjects(text: string): unknown[] {
   const objects: unknown[] = [];
@@ -73,9 +76,8 @@ function normalizeExportSettings(value: unknown): FilmExportSettings {
   const height = settings.height;
   const fps = settings.fps;
   const sizeIsValid =
-    (width === 960 && height === 640)
-    || (width === 1280 && height === 720)
-    || (width === 1920 && height === 1080);
+    Number.isInteger(width) && Number(width) >= 64 && Number(width) <= 7680
+    && Number.isInteger(height) && Number(height) >= 64 && Number(height) <= 4320;
   if (!sizeIsValid || ![24, 30, 60].includes(Number(fps)) || typeof settings.subtitles !== "boolean") {
     throw new Error("The film artifact has unsupported video export settings.");
   }
@@ -84,6 +86,12 @@ function normalizeExportSettings(value: unknown): FilmExportSettings {
     height: height as FilmExportSettings["height"],
     fps: Number(fps) as FilmExportSettings["fps"],
     subtitles: settings.subtitles,
+    subtitleSize: Math.min(160, Math.max(50, Number(settings.subtitleSize) || 100)),
+    subtitlePosition: ["top", "middle", "bottom"].includes(String(settings.subtitlePosition))
+      ? settings.subtitlePosition as FilmExportSettings["subtitlePosition"]
+      : "bottom",
+    fitMode: settings.fitMode === "contain" ? "contain" : "cover",
+    zoom: Math.min(2, Math.max(0.5, Number(settings.zoom) || 1)),
   };
 }
 
@@ -92,6 +100,12 @@ function normalizeArtifact(value: Record<string, unknown>): FilmArtifact | undef
   const planInput = record(project.plan);
   if (!planInput || !Array.isArray(planInput.scenes) || !planInput.scenes.length) return undefined;
   if (!Array.isArray(project.slots) || typeof project.story !== "string") return undefined;
+  if (planInput.scenes.length > 12) {
+    throw new Error("The film project has more than 12 scenes.");
+  }
+  if (project.slots.length !== planInput.scenes.length) {
+    throw new Error("The film project must contain exactly one slot for every scene.");
+  }
 
   const scenes = planInput.scenes.map((item, index) => {
     const scene = record(item);
@@ -121,6 +135,18 @@ function normalizeArtifact(value: Record<string, unknown>): FilmArtifact | undef
       duration,
       transition: ["fade", "dissolve", "cut"].includes(String(scene.transition)) ? String(scene.transition) : "fade",
       dialogue,
+      ...(record(scene.narration)
+        ? {
+            narration: {
+              ...(Array.isArray((scene.narration as Record<string, unknown>).hindi)
+                ? { hindi: ((scene.narration as Record<string, unknown>).hindi as unknown[]).filter((line): line is string => typeof line === "string") }
+                : {}),
+              ...(Array.isArray((scene.narration as Record<string, unknown>).telugu)
+                ? { telugu: ((scene.narration as Record<string, unknown>).telugu as unknown[]).filter((line): line is string => typeof line === "string") }
+                : {}),
+            },
+          }
+        : {}),
       claudePrompt: typeof scene.claudePrompt === "string" ? scene.claudePrompt : "",
       ...(Array.isArray(scene.search)
         ? { search: scene.search.filter((term): term is string => typeof term === "string") }
