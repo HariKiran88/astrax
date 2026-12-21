@@ -64,7 +64,14 @@ export type FilmScene = {
   direction?: string; search?: string[];
 };
 export type FilmPlan = { title: string; scenes: FilmScene[]; provider?: string; model?: string; catalog?: { id: string; label: string; url: string }[] };
-export type FilmProject = { name: string; story: string; plan: FilmPlan; slots: { code: string; status: string; model?: { url: string; clip: string; camera: string; clips?: string[] } }[] };
+export type FilmExportSettings = { width: 960 | 1280 | 1920; height: 640 | 720 | 1080; fps: 24 | 30 | 60; subtitles: boolean };
+export type FilmProject = {
+  name: string;
+  story: string;
+  plan: FilmPlan;
+  slots: { code: string; status: string; model?: { url: string; clip: string; camera: string; clips?: string[] } }[];
+  exportSettings?: FilmExportSettings;
+};
 
 export const listProjects = (): Promise<{ projects: { name: string; title: string; updated: number }[] }> =>
   models("GET", "/api/projects");

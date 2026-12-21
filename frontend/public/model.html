@@ -28,7 +28,8 @@ const sun = new THREE.DirectionalLight(0xffe2b0, 2.2);
 sun.position.set(5, 10, 6);
 scene.add(sun);
 
-let mixer, root, size = 1, cam = "orbit", t0 = 0, running = false;
+let mixer, root, size = 1, cam = "orbit", sceneTime = 0, running = false;
+let frameCapturePending = false;
 const clock = new THREE.Clock();
 
 function sky(top, bottom) {
@@ -62,15 +63,17 @@ async function load(cfg) {
     mixer.clipAction(clip).play();
     send("clips", { clips: gltf.animations.map((a) => a.name) });
   }
-  t0 = performance.now();
+  sceneTime = 0;
+  clock.getDelta();
   running = true;
 }
 
 renderer.setAnimationLoop(() => {
   if (!running) return;
-  const dt = clock.getDelta();
+  const dt = Math.min(clock.getDelta(), 0.1);
+  sceneTime += dt;
   mixer?.update(dt);
-  const t = (performance.now() - t0) / 1000;
+  const t = sceneTime;
   const d = size * 1.4;
   if (cam === "fly") {
     const k = Math.min(t / 6, 1);
@@ -86,7 +89,37 @@ renderer.setAnimationLoop(() => {
 
 window.addEventListener("message", async (e) => {
   const data = e.data;
-  if (!data || data.channel !== "p5-brush-run" || data.type !== "model") return;
+  if (!data || data.channel !== "p5-brush-run") return;
+  if (data.type === "frame") {
+    if (frameCapturePending || typeof createImageBitmap !== "function") return;
+    frameCapturePending = true;
+    createImageBitmap(renderer.domElement)
+      .then((bitmap) => window.parent.postMessage(
+        { channel: "p5-brush-preview", type: "frame", bitmap },
+        "*",
+        [bitmap],
+      ))
+      .catch((err) => send("error", { message: String(err) }))
+      .finally(() => { frameCapturePending = false; });
+    return;
+  }
+  if (data.type === "pause") {
+    running = false;
+    clock.getDelta();
+    send("playback", { playing: false });
+    return;
+  }
+  if (data.type === "seek") {
+    sceneTime = Math.max(0, sceneTime + (Number(data.seconds) || 0));
+    return;
+  }
+  if (data.type === "play") {
+    clock.getDelta();
+    running = Boolean(root);
+    send("playback", { playing: running });
+    return;
+  }
+  if (data.type !== "model") return;
   try { await load(data.model); send("ready"); }
   catch (err) { send("error", { message: String(err) }); }
 });

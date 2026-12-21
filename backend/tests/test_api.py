@@ -133,6 +133,77 @@ def test_scene_planner_selects_generic_person_reference():
     assert subject_track["to"]["transform"]["x"] == 360
 
 
+def test_scene_planner_keeps_unknown_subjects_custom_and_describes_motion():
+    prompt = "a fish jumps from the ocean"
+    plan = client.post("/api/scene-plan", json={"prompt": prompt}).json()
+    subject = next(layer for layer in plan["sceneGraph"]["layers"] if layer["id"] == "subject")
+
+    assert plan["duration"] == 12
+    assert "custom-subject" in plan["assets"]
+    assert "monument" not in plan["assets"]
+    assert subject["type"] == "paint"
+    assert subject["asset"] is None
+    assert subject["options"]["description"] == prompt
+    assert subject["options"]["requires_custom_rendering"] is True
+    assert "jumping" in plan["beats"][1]["description"]
+    assert client.post("/api/visual/validate", json={"scene": plan["sceneGraph"]}).json()["valid"]
+    dance_plan = client.post(
+        "/api/scene-plan",
+        json={"prompt": "a dancer dances in a circle"},
+    ).json()
+    assert dance_plan["duration"] == 12
+
+
+def test_ai_scene_planner_uses_only_gemini_and_groq(monkeypatch):
+    calls = []
+
+    class FakeProvider:
+        def __init__(self, provider):
+            self.provider = provider
+            self.model = "test-model"
+
+        def generate(self, prompt, current_code=None, feedback=None):
+            calls.append(self.provider)
+            if self.provider == "gemini":
+                raise ProviderError("temporarily unavailable")
+            from app.scene_planner import plan_scene
+
+            return SketchResult(
+                title="Test plan",
+                code=json.dumps(plan_scene(prompt)),
+                provider=self.provider,
+                model=self.model,
+            )
+
+    monkeypatch.setenv("STUDIO_GENERATION_PROVIDER", "gemini")
+    pool = ProviderPool()
+    pool.providers = [
+        FakeProvider(name)
+        for name in ("anthropic", "openai", "gemini", "groq", "pollinations")
+    ]
+
+    plan = pool.generate_scene_plan("a dragon dancing above a city")
+
+    assert calls == ["gemini", "groq"]
+    assert plan["planner"]["provider"] == "groq"
+    assert plan["planner"]["mode"] == "ai"
+
+
+def test_scene_plan_api_uses_local_fallback_when_free_providers_fail(monkeypatch):
+    def fail(_pool, _prompt):
+        raise ProviderError("free providers unavailable")
+
+    monkeypatch.setattr(ProviderPool, "generate_scene_plan", fail)
+    response = client.post("/api/scene-plan", json={"prompt": "a dragon dancing above a city"})
+
+    assert response.status_code == 200
+    assert response.json()["planner"] == {
+        "provider": "local",
+        "model": "rule-based",
+        "mode": "local",
+    }
+
+
 def test_forest_plan_does_not_select_desert_ground():
     plan = client.post(
         "/api/scene-plan",
@@ -607,6 +678,47 @@ def test_cinematic_prompt_allows_available_provider(monkeypatch):
     assert pool.generate(
         "a person launches a dramatic spacecraft through a meteor field and lands on a moon"
     ).provider == "gemini"
+
+
+def test_film_project_persists_export_settings(monkeypatch, tmp_path):
+    monkeypatch.setattr(main_module, "PROJECTS", tmp_path)
+    settings = {"width": 1920, "height": 1080, "fps": 60, "subtitles": True}
+
+    response = client.put(
+        "/api/projects/film-test",
+        json={"name": "film-test", "story": "A story", "plan": {"title": "Film", "scenes": []}, "slots": [], "exportSettings": settings},
+    )
+
+    assert response.status_code == 200
+    loaded = client.get("/api/projects/film-test")
+    assert loaded.status_code == 200
+    assert loaded.json()["exportSettings"] == settings
+
+
+def test_film_project_rejects_name_mismatch(monkeypatch, tmp_path):
+    monkeypatch.setattr(main_module, "PROJECTS", tmp_path)
+
+    response = client.put(
+        "/api/projects/film-test",
+        json={"name": "different-name", "plan": {"title": "Film", "scenes": []}},
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == "The project name must match the URL."
+
+
+def test_film_project_cors_allows_editor_methods():
+    response = client.options(
+        "/api/projects/film-test",
+        headers={
+            "Origin": "http://localhost:5173",
+            "Access-Control-Request-Method": "PUT",
+        },
+    )
+
+    assert response.status_code == 200
+    assert "PUT" in response.headers["access-control-allow-methods"]
+    assert "DELETE" in response.headers["access-control-allow-methods"]
 
 
 def test_cinematic_quality_failure_expands_with_same_provider():

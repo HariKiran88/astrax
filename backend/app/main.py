@@ -14,7 +14,7 @@ from .paths import ENV_FILE, FRONTEND_DIST, PROJECTS
 
 load_dotenv(ENV_FILE)
 
-from .providers import FREE_GEMINI_MODELS, GROQ_CODE_MODELS, G4FProvider, GeminiProvider, configured_providers, discover_gemini_models, discover_groq_models, get_provider  # noqa: E402
+from .providers import FREE_GEMINI_MODELS, GROQ_CODE_MODELS, G4FProvider, GeminiProvider, ProviderPool, configured_providers, discover_gemini_models, discover_groq_models, get_provider  # noqa: E402
 from .scene_planner import plan_scene, visual_catalog  # noqa: E402
 from .schemas import FilmProject, GenerateRequest, ModelDownloadRequest, ModelFindRequest, ProviderError, ProviderSettingsUpdate, RefineRequest, ScenePlanRequest, SceneValidationRequest, SketchResult, StoryImportRequest, StoryRefineRequest, StoryRequest  # noqa: E402
 from . import models as sketchfab  # noqa: E402
@@ -26,7 +26,7 @@ origins = [item.strip() for item in os.getenv("STUDIO_CORS_ORIGINS", "http://loc
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
-    allow_methods=["GET", "POST"],
+    allow_methods=["GET", "POST", "PUT", "DELETE"],
     allow_headers=["content-type"],
 )
 
@@ -140,7 +140,12 @@ def get_visual_references() -> dict:
 
 @app.post("/api/scene-plan")
 def create_scene_plan(request: ScenePlanRequest) -> dict:
-    return plan_scene(request.prompt)
+    try:
+        return ProviderPool().generate_scene_plan(request.prompt)
+    except ProviderError:
+        plan = plan_scene(request.prompt)
+        plan["planner"] = {"provider": "local", "model": "rule-based", "mode": "local"}
+        return plan
 
 
 @app.post("/api/visual/validate")
@@ -330,14 +335,17 @@ def load_project(name: str) -> dict:
         raise HTTPException(status_code=404, detail="Project not found.")
     try:
         with gzip.open(path, "rt", encoding="utf-8") as handle:
-            return json.load(handle)
-    except (OSError, json.JSONDecodeError) as error:
+            project = FilmProject.model_validate(json.load(handle))
+            return project.model_dump()
+    except (OSError, json.JSONDecodeError, ValueError) as error:
         raise HTTPException(status_code=500, detail="Project file is corrupt.") from error
 
 
 @app.put("/api/projects/{name}")
 def save_project(name: str, project: FilmProject) -> dict:
     path = _project_path(name)
+    if project.name != name:
+        raise HTTPException(status_code=422, detail="The project name must match the URL.")
     PROJECTS.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(".tmp")
     with gzip.open(temporary, "wt", encoding="utf-8", compresslevel=9) as handle:

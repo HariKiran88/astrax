@@ -3,6 +3,7 @@ import os
 import re
 import socket
 import time
+from contextvars import ContextVar
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -10,6 +11,7 @@ from pathlib import Path
 from .demo import demo_result
 from .scene_engine import SCENE_MODE, SCENE_SYSTEM, build_sketch, extract_spec, scene_mode_enabled, scene_task
 from .paths import SHARED, TEMPLATES
+from .scene_planner import SCENE_PLAN_SYSTEM_PROMPT, normalize_ai_scene_plan, scene_plan_task
 from .schemas import ProviderError, SketchResult
 from .story import STORY_MODE, STORY_SYSTEM, normalize_story, story_task
 
@@ -20,6 +22,11 @@ _QUALITY_BASELINE_PATH = SHARED / "cinematic-baseline.json"
 _QUALITY_BASELINE = json.loads(_QUALITY_BASELINE_PATH.read_text(encoding="utf-8"))
 _CINEMATIC_TEMPLATE_PATH = TEMPLATES / "forest-river-action.js"
 _CINEMATIC_TEMPLATE = _CINEMATIC_TEMPLATE_PATH.read_text(encoding="utf-8")
+SCENE_PLAN_MODE: ContextVar[bool] = ContextVar("studio_scene_plan_mode", default=False)
+
+
+def _max_output_tokens() -> int:
+    return 3000 if SCENE_PLAN_MODE.get() else 9000
 
 
 class CinematicQualityError(ProviderError):
@@ -79,12 +86,16 @@ _SYSTEM_PROMPT = (
 
 
 def _system_prompt() -> str:
+    if SCENE_PLAN_MODE.get():
+        return SCENE_PLAN_SYSTEM_PROMPT
     if STORY_MODE.get():
         return STORY_SYSTEM
     return SCENE_SYSTEM if SCENE_MODE.get() else _SYSTEM_PROMPT
 
 
 def _task(prompt: str, current_code: str | None, feedback: str | None) -> str:
+    if SCENE_PLAN_MODE.get():
+        return scene_plan_task(prompt)
     if STORY_MODE.get():
         return story_task(prompt)
     if SCENE_MODE.get():
@@ -153,6 +164,8 @@ def _parse_result(content: str) -> tuple[str, str]:
 
 
 def _prepare_code(code: str, prompt: str = "") -> str:
+    if SCENE_PLAN_MODE.get():
+        return json.dumps(normalize_ai_scene_plan(code, prompt), separators=(",", ":"))
     if STORY_MODE.get():
         return json.dumps(normalize_story(code))
     if SCENE_MODE.get():
@@ -777,7 +790,7 @@ class GeminiProvider:
             {
                 "systemInstruction": {"parts": [{"text": _system_prompt()}]},
                 "contents": [{"role": "user", "parts": [{"text": _task(prompt, current_code, feedback)}]}],
-                "generationConfig": {"temperature": 0.6, "maxOutputTokens": 9000},
+                "generationConfig": {"temperature": 0.6, "maxOutputTokens": _max_output_tokens()},
             }
         ).encode("utf-8")
         request = urllib.request.Request(
@@ -894,6 +907,24 @@ class ProviderPool:
         finally:
             SCENE_MODE.reset(token)
 
+    def generate_scene_plan(self, prompt: str) -> dict:
+        plan_token = SCENE_PLAN_MODE.set(True)
+        scene_token = SCENE_MODE.set(False)
+        story_token = STORY_MODE.set(False)
+        try:
+            result = self._generate(prompt, allowed_providers={"gemini", "groq"})
+            plan = json.loads(result.code)
+            plan["planner"] = {
+                "provider": result.provider,
+                "model": result.model,
+                "mode": "ai",
+            }
+            return plan
+        finally:
+            STORY_MODE.reset(story_token)
+            SCENE_MODE.reset(scene_token)
+            SCENE_PLAN_MODE.reset(plan_token)
+
     def generate_story(self, story: str) -> SketchResult:
         token = STORY_MODE.set(True)
         scene_token = SCENE_MODE.set(False)
@@ -903,14 +934,22 @@ class ProviderPool:
             SCENE_MODE.reset(scene_token)
             STORY_MODE.reset(token)
 
-    def _generate(self, prompt: str, current_code: str | None = None, feedback: str | None = None) -> SketchResult:
+    def _generate(
+        self,
+        prompt: str,
+        current_code: str | None = None,
+        feedback: str | None = None,
+        allowed_providers: set[str] | None = None,
+    ) -> SketchResult:
         scene_mode = SCENE_MODE.get() or STORY_MODE.get()
-        cinematic = _requires_cinematic_quality(prompt) and not scene_mode
+        cinematic = _requires_cinematic_quality(prompt) and not scene_mode and not SCENE_PLAN_MODE.get()
         preferred = os.getenv(
             "STUDIO_REFINEMENT_PROVIDER" if current_code else "STUDIO_GENERATION_PROVIDER",
             "",
         ).strip()
         providers = list(self.providers)
+        if allowed_providers is not None:
+            providers = [provider for provider in providers if self._provider_id(provider) in allowed_providers]
         if preferred:
             def provider_id(provider) -> str:
                 if hasattr(provider, "provider"):
@@ -978,6 +1017,13 @@ class ProviderPool:
                         or "quota or rate limit" in str(exc)
                     ):
                         break
+        if SCENE_PLAN_MODE.get():
+            error = ProviderError(
+                "AI scene planning failed with the configured free Gemini/Groq providers. "
+                + " | ".join(failures)
+            )
+            error.attempts = attempt_trace
+            raise error
         if cinematic:
             if best_draft:
                 reason, code = best_draft
@@ -1039,6 +1085,16 @@ class ProviderPool:
 
     @staticmethod
     def _model_variants(provider):
+        if SCENE_PLAN_MODE.get():
+            if isinstance(provider, GeminiProvider):
+                return [GeminiProvider(provider.api_key, provider.model, max_attempts=1)]
+            if isinstance(provider, OpenAICompatibleProvider) and provider.provider == "groq":
+                return [OpenAICompatibleProvider(
+                    provider=provider.provider,
+                    endpoint=provider.endpoint,
+                    api_key=provider.api_key,
+                    model=provider.model,
+                )]
         if isinstance(provider, GeminiProvider):
             ordered = [provider.model, *FREE_GEMINI_MODELS]
             variants = []
@@ -1082,7 +1138,7 @@ def _generate_openai_compatible(
                 {"role": "user", "content": _task(prompt, current_code, feedback)},
             ],
             "temperature": 0.6,
-            "max_tokens": 9000,
+            "max_tokens": _max_output_tokens(),
         }
     ).encode("utf-8")
     request = urllib.request.Request(
@@ -1136,7 +1192,7 @@ def _generate_groq_responses(
             "model": model,
             "instructions": _system_prompt(),
             "input": _task(prompt, current_code, feedback),
-            "max_output_tokens": 9000,
+            "max_output_tokens": _max_output_tokens(),
         }
     ).encode("utf-8")
     request = urllib.request.Request(
