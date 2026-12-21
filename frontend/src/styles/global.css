@@ -452,7 +452,8 @@ kbd { border: 1px solid #d9d4c9; border-bottom-width: 2px; padding: 1px 5px; bor
 .film-export-settings.inspector-drawer > .flip-panel-head { display: none; }
 .film-export-settings.inspector-drawer > .film-flip-card, .film-export-settings.inspector-drawer > .export-control-front { margin: 0; padding: 12px; }
 .subtitle-line { padding: 2px 0; }
-.scene-inspector-fields { display: grid; grid-template-columns: minmax(220px, 1fr) auto auto auto auto auto; align-items: end; }
+.scene-inspector-fields { display: flex; align-items: end; gap: 9px; flex-wrap: nowrap; overflow-x: auto; padding-bottom: 2px; }
+.scene-inspector-fields > .film-field { flex: 1 1 260px; min-width: 220px; }
 .scene-inspector-fields > label, .scene-inspector-fields > button { min-width: 0; }
 .scene-inspector-fields > label > select,
 .scene-inspector-fields > label > input,
@@ -468,6 +469,8 @@ kbd { border: 1px solid #d9d4c9; border-bottom-width: 2px; padding: 1px 5px; bor
   min-height: 40px !important;
   margin: 0;
   transform: translateY(-1px);
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 .scene-inspector-fields > .icon-button { width: 40px; }
 .film-stage {
@@ -489,7 +492,6 @@ kbd { border: 1px solid #d9d4c9; border-bottom-width: 2px; padding: 1px 5px; bor
   .film-page { grid-template-columns: 320px minmax(0, 1fr); padding-inline: 14px; }
   .film-playback-transport { flex-wrap: nowrap; }
   .transport-hint { display: none; }
-  .scene-inspector-fields { grid-template-columns: minmax(220px, 1fr) auto auto; }
 }
 @media (max-width: 900px) {
   .film-page { grid-template-columns: 1fr; }
