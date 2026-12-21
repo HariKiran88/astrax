@@ -29,6 +29,7 @@ sun.position.set(5, 10, 6);
 scene.add(sun);
 
 let mixer, root, size = 1, cam = "orbit", sceneTime = 0, running = false;
+let frameCapturePending = false;
 const clock = new THREE.Clock();
 
 function sky(top, bottom) {
@@ -89,10 +90,27 @@ renderer.setAnimationLoop(() => {
 window.addEventListener("message", async (e) => {
   const data = e.data;
   if (!data || data.channel !== "p5-brush-run") return;
+  if (data.type === "frame") {
+    if (frameCapturePending || typeof createImageBitmap !== "function") return;
+    frameCapturePending = true;
+    createImageBitmap(renderer.domElement)
+      .then((bitmap) => window.parent.postMessage(
+        { channel: "p5-brush-preview", type: "frame", bitmap },
+        "*",
+        [bitmap],
+      ))
+      .catch((err) => send("error", { message: String(err) }))
+      .finally(() => { frameCapturePending = false; });
+    return;
+  }
   if (data.type === "pause") {
     running = false;
     clock.getDelta();
     send("playback", { playing: false });
+    return;
+  }
+  if (data.type === "seek") {
+    sceneTime = Math.max(0, sceneTime + (Number(data.seconds) || 0));
     return;
   }
   if (data.type === "play") {

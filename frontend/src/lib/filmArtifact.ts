@@ -15,12 +15,14 @@ export type SceneSettingsUpdate = {
 };
 
 export type ParsedFilmReply = {
-  artifact?: FilmProject;
+  artifact?: FilmArtifact;
   codeByScene: Map<number, string>;
   modelByScene: Map<number, { asset: string; clip?: string; camera?: string }>;
   settings: SceneSettingsUpdate[];
   modelSearchTerms: string[];
 };
+
+const DEFAULT_EXPORT_SETTINGS: FilmExportSettings = { width: 960, height: 640, fps: 30, subtitles: true };
 
 function extractJsonObjects(text: string): unknown[] {
   const objects: unknown[] = [];
@@ -59,25 +61,128 @@ function extractJsonObjects(text: string): unknown[] {
   return objects;
 }
 
-function parseArtifact(text: string): FilmProject | undefined {
+function record(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+}
+
+function normalizeExportSettings(value: unknown): FilmExportSettings {
+  if (value === undefined) return { ...DEFAULT_EXPORT_SETTINGS };
+  const settings = record(value);
+  if (!settings) throw new Error("The film artifact has invalid export settings.");
+  const width = settings.width;
+  const height = settings.height;
+  const fps = settings.fps;
+  const sizeIsValid =
+    (width === 960 && height === 640)
+    || (width === 1280 && height === 720)
+    || (width === 1920 && height === 1080);
+  if (!sizeIsValid || ![24, 30, 60].includes(Number(fps)) || typeof settings.subtitles !== "boolean") {
+    throw new Error("The film artifact has unsupported video export settings.");
+  }
+  return {
+    width: width as FilmExportSettings["width"],
+    height: height as FilmExportSettings["height"],
+    fps: Number(fps) as FilmExportSettings["fps"],
+    subtitles: settings.subtitles,
+  };
+}
+
+function normalizeArtifact(value: Record<string, unknown>): FilmArtifact | undefined {
+  const project = record(value.project) ?? value;
+  const planInput = record(project.plan);
+  if (!planInput || !Array.isArray(planInput.scenes) || !planInput.scenes.length) return undefined;
+  if (!Array.isArray(project.slots) || typeof project.story !== "string") return undefined;
+
+  const scenes = planInput.scenes.map((item, index) => {
+    const scene = record(item);
+    if (!scene || !Array.isArray(scene.dialogue)) {
+      throw new Error(`Scene ${index + 1} in the film artifact is invalid.`);
+    }
+    const rawDuration = Number(scene.duration);
+    if (!Number.isFinite(rawDuration) || rawDuration < 2 || rawDuration > 60) {
+      throw new Error(`Scene ${index + 1} has an invalid duration.`);
+    }
+    const duration = Math.round(rawDuration);
+    const dialogue = scene.dialogue.map((item, lineIndex) => {
+      const line = record(item);
+      if (!line || typeof line.text !== "string" || !Number.isFinite(Number(line.t))) {
+        throw new Error(`Subtitle ${lineIndex + 1} in scene ${index + 1} is invalid.`);
+      }
+      return {
+        t: Math.min(Math.max(0, Number(line.t)), Math.max(0, duration - 0.5)),
+        text: line.text.trim(),
+      };
+    }).filter((line) => line.text).sort((a, b) => a.t - b.t);
+    const model = record(scene.model);
+    return {
+      title: typeof scene.title === "string" && scene.title.trim() ? scene.title.trim() : `Scene ${index + 1}`,
+      summary: typeof scene.summary === "string" ? scene.summary : "",
+      direction: typeof scene.direction === "string" ? scene.direction : "",
+      duration,
+      transition: ["fade", "dissolve", "cut"].includes(String(scene.transition)) ? String(scene.transition) : "fade",
+      dialogue,
+      claudePrompt: typeof scene.claudePrompt === "string" ? scene.claudePrompt : "",
+      ...(Array.isArray(scene.search)
+        ? { search: scene.search.filter((term): term is string => typeof term === "string") }
+        : {}),
+      ...(model && ["id", "label", "url"].every((key) => typeof model[key] === "string")
+        ? { model: { id: model.id as string, label: model.label as string, url: model.url as string } }
+        : {}),
+    };
+  });
+  const slots = Array.from({ length: scenes.length }, (_, index) => {
+    const slot = record(project.slots && (project.slots as unknown[])[index]) ?? {};
+    const model = record(slot.model);
+    const normalizedModel = model && typeof model.url === "string"
+      ? {
+          url: model.url,
+          clip: typeof model.clip === "string" ? model.clip : "",
+          camera: ["orbit", "fly", "static"].includes(String(model.camera)) ? String(model.camera) : "fly",
+          ...(Array.isArray(model.clips)
+            ? { clips: model.clips.filter((clip): clip is string => typeof clip === "string") }
+            : {}),
+        }
+      : undefined;
+    return {
+      code: normalizedModel ? "" : typeof slot.code === "string" ? slot.code : "",
+      status: typeof slot.status === "string" ? slot.status : "Imported",
+      ...(normalizedModel ? { model: normalizedModel } : {}),
+    };
+  });
+  const catalog = Array.isArray(planInput.catalog)
+    ? planInput.catalog.flatMap((item) => {
+        const entry = record(item);
+        return entry && ["id", "label", "url"].every((key) => typeof entry[key] === "string")
+          ? [{ id: entry.id as string, label: entry.label as string, url: entry.url as string }]
+          : [];
+      })
+    : undefined;
+  const name = typeof project.name === "string" && project.name.trim() ? project.name.trim() : "imported-film";
+  return {
+    format: "astrax-film-project",
+    version: 1,
+    projectName: typeof project.projectName === "string" ? project.projectName : name,
+    name,
+    story: project.story as string,
+    plan: {
+      title: typeof planInput.title === "string" && planInput.title.trim() ? planInput.title.trim() : "Imported film",
+      scenes,
+      ...(typeof planInput.provider === "string" ? { provider: planInput.provider } : {}),
+      ...(typeof planInput.model === "string" ? { model: planInput.model } : {}),
+      ...(catalog ? { catalog } : {}),
+    },
+    slots,
+    exportSettings: normalizeExportSettings(project.exportSettings),
+  };
+}
+
+function parseArtifact(text: string): FilmArtifact | undefined {
   const candidates = extractJsonObjects(text);
   for (const candidate of candidates) {
-    if (!candidate || typeof candidate !== "object") continue;
-    const value = candidate as Record<string, unknown>;
-    const project = (value.project && typeof value.project === "object" ? value.project : value) as Record<string, unknown>;
-    const plan = project.plan as FilmPlan | undefined;
-    if (
-      plan && Array.isArray(plan.scenes) && plan.scenes.length > 0
-      && Array.isArray(project.slots) && typeof project.story === "string"
-    ) {
-      return {
-        name: typeof project.name === "string" ? project.name : "imported-film",
-        story: project.story,
-        plan,
-        slots: project.slots as FilmProject["slots"],
-        ...(project.exportSettings ? { exportSettings: project.exportSettings } : {}),
-      } as FilmProject;
-    }
+    const value = record(candidate);
+    if (!value) continue;
+    const artifact = normalizeArtifact(value);
+    if (artifact) return artifact;
   }
   return undefined;
 }
@@ -239,11 +344,13 @@ export async function readFilmBundle(file: File): Promise<string> {
   const zip = await JSZip.loadAsync(file);
   const projectFile = zip.file("project.astrax.json") ?? zip.file("project.json");
   if (!projectFile) throw new Error("This ZIP has no project.astrax.json file.");
-  const project = JSON.parse(await projectFile.async("text")) as FilmArtifact;
+  const parsed = normalizeArtifact(record(JSON.parse(await projectFile.async("text"))) ?? {});
+  if (!parsed) throw new Error("The project bundle contains no valid Astrax film project.");
+  const project = parsed;
 
   for (const slot of project.slots ?? []) {
-    const model = slot.model as (typeof slot.model & { url: string }) | undefined;
-    if (!model?.url.startsWith("assets/")) continue;
+    const model = slot.model;
+    if (!model?.url.startsWith("assets/") || model.url.split("/").includes("..")) continue;
     const entry = zip.file(model.url);
     if (!entry) throw new Error(`The project bundle is missing ${model.url}.`);
     if (/\.gltf$/i.test(model.url)) {

@@ -9,7 +9,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Sandboxed sketch preview</title>
     <style>
-      html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #efede7; }
+      html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #080d13; }
       body { display: grid; place-items: center; font-family: system-ui, sans-serif; color: #666359; }
       canvas { display: block; max-width: 100% !important; max-height: 100% !important; object-fit: contain; }
       #mount { display: contents; }
@@ -36,6 +36,7 @@
       const post = (type, detail = {}) =>
         window.parent.postMessage({ channel: "p5-brush-preview", type, ...detail }, "*");
       let brushPromise = null;
+      let frameCapturePending = false;
 
       const ensureBrush = () => {
         if (window.brush) return Promise.resolve();
@@ -64,6 +65,20 @@
         const data = event.data;
         if (!data || data.channel !== "p5-brush-run") return;
 
+        if (data.type === "frame") {
+          const canvas = document.querySelector("canvas");
+          if (!canvas || frameCapturePending || typeof createImageBitmap !== "function") return;
+          frameCapturePending = true;
+          createImageBitmap(canvas)
+            .then((bitmap) => window.parent.postMessage(
+              { channel: "p5-brush-preview", type: "frame", bitmap },
+              "*",
+              [bitmap],
+            ))
+            .catch((error) => reportError(error, false))
+            .finally(() => { frameCapturePending = false; });
+          return;
+        }
         if (data.type === "play") {
           if (pausedAt !== null) {
             pausedDuration += (nativeMillis?.() || pausedAt) - pausedAt;
@@ -88,6 +103,16 @@
           pausedDuration = 0;
           sketch?.redraw();
           post("playback", { playing: false, frameCount: 0 });
+          return;
+        }
+        if (data.type === "seek" && nativeMillis) {
+          const offset = Number(data.seconds) || 0;
+          const current = activeMillis() * playbackSpeed / 1000;
+          const target = Math.max(0, current + offset) * 1000;
+          const now = nativeMillis();
+          animationStart = now - (target / playbackSpeed) - pausedDuration;
+          if (pausedAt !== null) pausedAt = now;
+          window._p5Instance?.redraw();
           return;
         }
         if (data.type === "speed") {

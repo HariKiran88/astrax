@@ -67,9 +67,7 @@ class FilmProject(BaseModel):
     story: str = ""
     plan: dict = Field(default_factory=dict)
     slots: list[dict] = Field(default_factory=list)
-    export_settings: FilmExportSettings = Field(default_factory=FilmExportSettings, alias="exportSettings")
-
-    model_config = {"populate_by_name": True}
+    exportSettings: FilmExportSettings = Field(default_factory=FilmExportSettings)
 
 
 class ReferenceAsset(BaseModel):

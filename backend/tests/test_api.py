@@ -695,6 +695,32 @@ def test_film_project_persists_export_settings(monkeypatch, tmp_path):
     assert loaded.json()["exportSettings"] == settings
 
 
+def test_film_project_rejects_name_mismatch(monkeypatch, tmp_path):
+    monkeypatch.setattr(main_module, "PROJECTS", tmp_path)
+
+    response = client.put(
+        "/api/projects/film-test",
+        json={"name": "different-name", "plan": {"title": "Film", "scenes": []}},
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == "The project name must match the URL."
+
+
+def test_film_project_cors_allows_editor_methods():
+    response = client.options(
+        "/api/projects/film-test",
+        headers={
+            "Origin": "http://localhost:5173",
+            "Access-Control-Request-Method": "PUT",
+        },
+    )
+
+    assert response.status_code == 200
+    assert "PUT" in response.headers["access-control-allow-methods"]
+    assert "DELETE" in response.headers["access-control-allow-methods"]
+
+
 def test_cinematic_quality_failure_expands_with_same_provider():
     calls = []
 

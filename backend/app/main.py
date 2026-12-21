@@ -26,7 +26,7 @@ origins = [item.strip() for item in os.getenv("STUDIO_CORS_ORIGINS", "http://loc
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
-    allow_methods=["GET", "POST"],
+    allow_methods=["GET", "POST", "PUT", "DELETE"],
     allow_headers=["content-type"],
 )
 
@@ -335,18 +335,21 @@ def load_project(name: str) -> dict:
         raise HTTPException(status_code=404, detail="Project not found.")
     try:
         with gzip.open(path, "rt", encoding="utf-8") as handle:
-            return json.load(handle)
-    except (OSError, json.JSONDecodeError) as error:
+            project = FilmProject.model_validate(json.load(handle))
+            return project.model_dump()
+    except (OSError, json.JSONDecodeError, ValueError) as error:
         raise HTTPException(status_code=500, detail="Project file is corrupt.") from error
 
 
 @app.put("/api/projects/{name}")
 def save_project(name: str, project: FilmProject) -> dict:
     path = _project_path(name)
+    if project.name != name:
+        raise HTTPException(status_code=422, detail="The project name must match the URL.")
     PROJECTS.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(".tmp")
     with gzip.open(temporary, "wt", encoding="utf-8", compresslevel=9) as handle:
-        json.dump(project.model_dump(by_alias=True), handle, separators=(",", ":"))
+        json.dump(project.model_dump(), handle, separators=(",", ":"))
     temporary.replace(path)
     return {"name": name, "bytes": path.stat().st_size}
 
