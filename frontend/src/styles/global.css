@@ -454,8 +454,22 @@ kbd { border: 1px solid #d9d4c9; border-bottom-width: 2px; padding: 1px 5px; bor
 .subtitle-line { padding: 2px 0; }
 .scene-inspector-fields { display: grid; grid-template-columns: minmax(220px, 1fr) auto auto auto auto auto; align-items: end; }
 .scene-inspector-fields > label, .scene-inspector-fields > button { min-width: 0; }
-.scene-inspector-fields > button { align-self: end; height: 38px; margin-bottom: 0; }
-.scene-inspector-fields > .icon-button { width: 38px; }
+.scene-inspector-fields > label > select,
+.scene-inspector-fields > label > input,
+.scene-inspector-fields .duration-input {
+  box-sizing: border-box;
+  height: 40px;
+  margin: 0;
+}
+.scene-inspector-fields > button {
+  box-sizing: border-box;
+  align-self: end;
+  height: 40px;
+  min-height: 40px !important;
+  margin: 0;
+  transform: translateY(-1px);
+}
+.scene-inspector-fields > .icon-button { width: 40px; }
 .film-stage {
   background:
     radial-gradient(circle at 72% 28%, rgba(39, 80, 112, .34), transparent 36%),
