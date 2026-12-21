@@ -580,9 +580,10 @@ function draw() {
           ? "QUALITY MODE: cinematic action. Build an extreme-quality multi-beat animation with explicit story phases, pose/keyframe interpolation, camera tracking, safe framing, parallax, foreground occlusion, and polished effects."
           : "QUALITY MODE: atmospheric. Build a polished layered scene with rich depth and subtle continuous motion.";
         const requestPrompt = activePlan
-          ? `${qualityDirective}\n\n${prompt.trim()}\n\nUse this approved scene graph and selected reusable assets. ` +
-            "Implement the full story beats with visual.paint(scene, elapsedSeconds), while adding custom details " +
-            "only where required. Do not fetch references. Return code only.\n" +
+          ? `${qualityDirective}\n\n${prompt.trim()}\n\nUse this scene graph as a visual brief, not a limit on the idea. ` +
+            "Preserve every subject and action from the original prompt. Reuse named catalog assets when they fit; " +
+            "for custom paint layers or requires_custom_rendering, create the requested subject with custom scene elements " +
+            "instead of substituting a default asset. Do not fetch references. Return code only.\n" +
             `Scene graph: ${JSON.stringify(activePlan.sceneGraph)}`
           : `${qualityDirective}\n\n${prompt.trim()}`;
         setGenerationStage("validate");
@@ -833,7 +834,10 @@ function draw() {
             id="prompt"
             className="prompt-input"
             value={prompt}
-            onChange={(event) => setPrompt(event.target.value)}
+            onChange={(event) => {
+              setPrompt(event.target.value);
+              setScenePlan(null);
+            }}
             placeholder="A windswept field of indigo ink with warm coral circles, loosely animated by a quiet flow field…"
             onKeyDown={(event) => {
               if ((event.metaKey || event.ctrlKey) && event.key === "Enter") onGenerate();
@@ -899,6 +903,13 @@ function draw() {
                 {visualLibrary?.categories.reduce((count, category) => count + category.assets.length, 0) ?? 0}
                 {" "}reusable renderers available
               </small>
+              {scenePlan.planner && (
+                <small>
+                  Plan source: {scenePlan.planner.mode === "ai"
+                    ? `${scenePlan.planner.provider} · ${scenePlan.planner.model}`
+                    : "local fallback"}
+                </small>
+              )}
             </section>
           )}
           <div className="primary-action-row">

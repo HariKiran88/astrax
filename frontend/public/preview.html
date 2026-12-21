@@ -29,7 +29,10 @@
       let baseFps = 30;
       let nativeMillis = null;
       let animationStart = 0;
+      let pausedAt = null;
+      let pausedDuration = 0;
       let gifCapture = null;
+      const activeMillis = () => Math.max(0, (pausedAt ?? nativeMillis?.() ?? 0) - animationStart - pausedDuration);
       const post = (type, detail = {}) =>
         window.parent.postMessage({ channel: "p5-brush-preview", type, ...detail }, "*");
       let brushPromise = null;
@@ -62,11 +65,16 @@
         if (!data || data.channel !== "p5-brush-run") return;
 
         if (data.type === "play") {
+          if (pausedAt !== null) {
+            pausedDuration += (nativeMillis?.() || pausedAt) - pausedAt;
+            pausedAt = null;
+          }
           window._p5Instance?.loop();
           post("playback", { playing: true });
           return;
         }
         if (data.type === "pause") {
+          if (pausedAt === null) pausedAt = nativeMillis?.() || 0;
           window._p5Instance?.noLoop();
           post("playback", { playing: false });
           return;
@@ -76,6 +84,8 @@
           sketch?.noLoop();
           if (sketch) sketch.frameCount = 0;
           animationStart = nativeMillis?.() || 0;
+          pausedAt = null;
+          pausedDuration = 0;
           sketch?.redraw();
           post("playback", { playing: false, frameCount: 0 });
           return;
@@ -87,7 +97,11 @@
         }
         if (data.type === "tempo") {
           playbackSpeed = Number(data.speed) || 1;
-          if (data.reset && nativeMillis) animationStart = nativeMillis();
+          if (data.reset && nativeMillis) {
+            animationStart = nativeMillis();
+            pausedAt = null;
+            pausedDuration = 0;
+          }
           window._p5Instance?.frameRate(baseFps);
           return;
         }
@@ -142,7 +156,7 @@
                 window.draw = function (...args) {
                   try {
                     studioFrameCount =
-                      Math.floor((nativeMillis() - animationStart) * baseFps * playbackSpeed / 1000);
+                      Math.floor(activeMillis() * baseFps * playbackSpeed / 1000);
                     try {
                       Object.defineProperty(window, "frameCount", {
                         configurable: true,
@@ -207,7 +221,7 @@
             if (!nativeMillis) nativeMillis = window.millis?.bind(window);
             if (nativeMillis) {
               animationStart = nativeMillis();
-              const scaledMillis = (...args) => Math.max(0, nativeMillis(...args) - animationStart) * playbackSpeed;
+              const scaledMillis = () => activeMillis() * playbackSpeed;
               Object.defineProperty(window, "millis", { value: scaledMillis, writable: true, configurable: true });
             }
           } catch (error) {

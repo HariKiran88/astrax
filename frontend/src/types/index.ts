@@ -80,6 +80,11 @@ export interface ScenePlan {
   beats: SceneBeat[];
   prompt: string;
   sceneGraph: VisualSceneGraph;
+  planner?: {
+    provider: string;
+    model: string;
+    mode: "ai" | "local";
+  };
 }
 
 export interface VisualLibraryAsset {

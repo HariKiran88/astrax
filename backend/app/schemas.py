@@ -55,11 +55,21 @@ class StoryRefineRequest(BaseModel):
     instruction: str = Field(min_length=1, max_length=3000)
 
 
+class FilmExportSettings(BaseModel):
+    width: Literal[960, 1280, 1920] = 960
+    height: Literal[640, 720, 1080] = 640
+    fps: Literal[24, 30, 60] = 30
+    subtitles: bool = True
+
+
 class FilmProject(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     story: str = ""
     plan: dict = Field(default_factory=dict)
     slots: list[dict] = Field(default_factory=list)
+    export_settings: FilmExportSettings = Field(default_factory=FilmExportSettings, alias="exportSettings")
+
+    model_config = {"populate_by_name": True}
 
 
 class ReferenceAsset(BaseModel):
