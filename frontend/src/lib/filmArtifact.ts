@@ -122,9 +122,14 @@ function normalizeArtifact(value: Record<string, unknown>): FilmArtifact | undef
       if (!line || typeof line.text !== "string" || !Number.isFinite(Number(line.t))) {
         throw new Error(`Subtitle ${lineIndex + 1} in scene ${index + 1} is invalid.`);
       }
+      const start = Math.min(Math.max(0, Number(line.t)), Math.max(0, duration - 0.5));
+      const explicitDuration = Number(line.duration);
       return {
-        t: Math.min(Math.max(0, Number(line.t)), Math.max(0, duration - 0.5)),
+        t: start,
         text: line.text.trim(),
+        ...(Number.isFinite(explicitDuration) && explicitDuration > 0
+          ? { duration: Math.min(explicitDuration, Math.max(0.1, duration - start)) }
+          : {}),
       };
     }).filter((line) => line.text).sort((a, b) => a.t - b.t);
     const model = record(scene.model);

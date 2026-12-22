@@ -59,7 +59,7 @@ export const listAssets = (): Promise<{ assets: Asset[] }> => models("GET", "/ap
 export const clearAssets = (): Promise<{ assets: Asset[] }> => models("DELETE", "/api/models/assets");
 export type FilmScene = {
   title: string; summary: string; duration: number; transition: string;
-  dialogue: { t: number; text: string }[]; claudePrompt: string;
+  dialogue: { t: number; text: string; duration?: number }[]; claudePrompt: string;
   narration?: { hindi?: string[]; telugu?: string[] };
   model?: { id: string; label: string; url: string } | null;
   direction?: string; search?: string[];

@@ -211,6 +211,7 @@
                     const result = userDraw.apply(this, args);
                     if (!firstFrameRendered) {
                       firstFrameRendered = true;
+                      window.__studioDrawnRun = ${token};
                       setTimeout(() => {
                         const visual = auditFirstFrame();
                         if (!${allowBlank} && (visual.blank || visual.distinctColors < 3)) {
@@ -267,7 +268,14 @@
               const scaledMillis = () => activeMillis() * playbackSpeed;
               Object.defineProperty(window, "millis", { value: scaledMillis, writable: true, configurable: true });
             }
-            setTimeout(() => {
+            const startedAt = Date.now();
+            const checkWithoutFrame = () => {
+              // A drawn frame is judged by the draw wrapper; slow browsers need longer than 300ms to get there.
+              if (token !== runToken || window.__studioDrawnRun === token) return;
+              if (Date.now() - startedAt < 4000) {
+                setTimeout(checkWithoutFrame, 100);
+                return;
+              }
               const visual = auditFirstFrame();
               if (!allowBlank && (visual.blank || visual.distinctColors < 3)) {
                 post("error", {
@@ -279,7 +287,8 @@
                   playing: window._p5Instance?.isLooping?.() ?? true,
                 });
               }
-            }, 300);
+            };
+            setTimeout(checkWithoutFrame, 300);
           } catch (error) {
             reportError(error);
           }

@@ -12,7 +12,7 @@ STORY_SYSTEM = (
     "(merge minor beats; never exceed 12). Output ONLY one JSON object: "
     '{"title":"short title","scenes":[{"title":"scene name","summary":"one or two sentences of exactly what happens '
     'and what is on screen (setting, characters, action, mood, time of day)","duration":8,'
-    '"dialogue":[{"t":1.0,"text":"subtitle line"}],"transition":"fade|dissolve|cut"}]}. '
+    '"dialogue":[{"t":1.0,"duration":2.0,"text":"subtitle line"}],"transition":"fade|dissolve|cut"}]}. '
     "duration is 5-12 seconds. dialogue is the complete narration and spoken script for the scene, not occasional "
     "captions: explain the setting, visible action, character emotion, important transitions and story meaning in "
     "natural sequential lines with t = the second each line appears. Cover the entire scene from beginning to end "

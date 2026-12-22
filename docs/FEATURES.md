@@ -155,20 +155,27 @@ the built-in wide 1920×820, square, and vertical presets. **Fill / crop** avoid
 bars and keeps the selected subject large; **Fit / black bars** preserves the entire
 source frame. The animation zoom control applies identically to preview and WebM export.
 
+Story-film output can independently include or omit burned subtitles and narration.
+Export one language or select multiple English, Hindi, and Telugu outputs. Silent video,
+subtitles-only, narration-only, and subtitles-with-narration combinations are all
+supported. Each subtitle can have an explicit visible duration; leaving it blank keeps
+the subtitle visible until the next line.
+
 Playback narration can select English, Hindi, or Telugu installed system voices, with
-rate and pitch controls for a deeper delivery. System speech is preview-only: exported
-WebM currently contains the animation and burned subtitles, not the speech track.
-The Windows installer bundles offline Piper voices for English, Hindi, and Telugu;
-fresh laptops do not need Python or separate Windows speech-language packs.
+rate and delivery controls. System speech remains preview-only because browsers cannot
+capture it to WebM. Bundled Piper or ElevenLabs voices are mixed into exported WebM,
+and a user-selected MP3 can replace generated narration as the full-film soundtrack.
+The voice catalog reports which bundled language models are available in the build.
+Export records in real time. The preview stays pinned in the corner while it records,
+and in a web browser the export pauses while the tab is hidden.
 Storytelling delivery is available in Documentary, Cinematic, and Intense presets.
 ElevenLabs and Sketchfab keys are saved only in Astrax's local application-data
 `.env` file and can be changed in AI Provider Settings. They are not exported in
 project JSON, ZIP bundles, prompts, or logs.
 The cinematic pipeline adds slower phrasing, deeper pitch, sentence pauses, and
 dynamic emphasis before the subtitle/audio timing is calculated.
-Hindi and Telugu commentary are translated from the English narration first, so
-English subtitles remain in English and the voice never reads English with an
-Indian-language phoneme map. Playback pre-renders and measures each voice line,
+Hindi and Telugu subtitle/narration text is translated from English on export when
+an embedded translation is not already present. Playback pre-renders and measures each voice line,
 delaying later lines and extending the scene rather than removing a subtitle
 before its commentary finishes.
 

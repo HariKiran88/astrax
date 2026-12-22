@@ -370,7 +370,7 @@ def _film_refine_prompt(request: StoryRefineRequest) -> str:
         "  - title, summary: what the scene is and what happens in it.",
         "  - direction: visual direction (shot, lighting, mood, camera).",
         "  - duration: scene length in whole seconds (2 to 60).",
-        "  - dialogue: the subtitle/narration script, a list of {\"t\": start-second-in-scene, \"text\": line}. "
+        "  - dialogue: the subtitle/narration script, a list of {\"t\": start-second-in-scene, \"duration\": optional-visible-seconds, \"text\": line}. "
         "Each line stays on screen until the next line starts. Voice pacing: each line is at most 14 words, spoken at about 2.5 words per second; "
         "the next t must be >= this t + words/2.5 + 0.4 so the voice never overlaps, and duration should cover all speech plus about 1 second.",
         "  - transition: one of fade, dissolve, cut.",

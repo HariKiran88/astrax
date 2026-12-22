@@ -7,6 +7,7 @@ import { TextEditor } from "./TextEditor";
 type Model = { url: string; clip: string; camera: string; clips?: string[] };
 type Slot = { code: string; status: string; model?: Model };
 type FilmSnapshot = { label: string; story: string; plan: FilmPlan; slots: Slot[]; exportSettings: FilmExportSettings };
+type ExportLanguage = "en-IN" | "hi-IN" | "te-IN";
 
 const DEFAULT_EXPORT_SETTINGS: FilmExportSettings = {
   width: 960, height: 640, fps: 30, subtitles: true, subtitleSize: 100,
@@ -86,7 +87,9 @@ export function StoryFilm() {
   const [elevenLabsError, setElevenLabsError] = useState("");
   const [voiceRate, setVoiceRate] = useState(1.05);
   const [voiceStyle, setVoiceStyle] = useState<"documentary" | "cinematic" | "intense">("cinematic");
-  const [narrationLanguage, setNarrationLanguage] = useState("en-IN");
+  const [narrationLanguage, setNarrationLanguage] = useState<ExportLanguage>("en-IN");
+  const [exportLanguages, setExportLanguages] = useState<ExportLanguage[]>(["en-IN"]);
+  const [customAudio, setCustomAudio] = useState<File | null>(null);
   const [voices, setVoices] = useState<BundledVoice[]>([]);
   useEffect(() => {
     listBundledVoices().then(setVoices).catch((error) => setError((error as Error).message));
@@ -149,9 +152,11 @@ export function StoryFilm() {
   useEffect(() => { listProjects().then((r) => setProjects(r.projects)).catch(() => undefined); }, []);
   const frame = useRef<HTMLIFrameElement>(null);
   const stop = useRef(false);
+  const cancelled = useRef(false);
   const pausePlayback = useRef(false);
   const seekPlayback = useRef(0);
   const artifactFile = useRef<HTMLInputElement>(null);
+  const customAudioFile = useRef<HTMLInputElement>(null);
   const stagePanel = useRef<HTMLDivElement>(null);
   const narrationAudio = useRef<HTMLAudioElement | null>(null);
   const narrationToken = useRef(0);
@@ -343,7 +348,7 @@ export function StoryFilm() {
 
   const SETTINGS_HINT =
     "Edit this film scene's settings and return ONLY the updated JSON in one ```json block. Keep the same keys. " +
-    "dialogue is the subtitle script: a list of {\"t\": start-second, \"text\": line}; each line stays until the next one starts. " +
+    "dialogue is the subtitle script: a list of {\"t\": start-second, \"duration\": optional-visible-seconds, \"text\": line}. Without duration, a line stays until the next one starts. " +
     "Every t must be increasing and less than duration (2 to 60 whole seconds). transition is fade, dissolve or cut. " +
     "Subtitles should narrate the full scene (setting, action, emotion, story meaning). Voice pacing: each line at most 14 words, spoken at about 2.5 words per second; " +
     "the next t must be >= this t + words/2.5 + 0.4 so the voice never overlaps, and duration should cover all speech plus about 1 second (shorten lines rather than overrun). " +
@@ -372,7 +377,17 @@ export function StoryFilm() {
       if (data.dialogue !== undefined && !Array.isArray(data.dialogue)) throw new Error("dialogue must be a list of {t, text} lines.");
       const dialogue = (data.dialogue ?? scene.dialogue)
         .filter((line: { text?: unknown }) => line && typeof line.text === "string" && line.text.trim())
-        .map((line: { t?: unknown; text: string }) => ({ t: Math.min(Math.max(0, Number(line.t) || 0), Math.max(0, duration - 0.5)), text: line.text.trim() }))
+        .map((line: { t?: unknown; duration?: unknown; text: string }) => {
+          const t = Math.min(Math.max(0, Number(line.t) || 0), Math.max(0, duration - 0.5));
+          const explicitDuration = Number(line.duration);
+          return {
+            t,
+            text: line.text.trim(),
+            ...(Number.isFinite(explicitDuration) && explicitDuration > 0
+              ? { duration: Math.min(explicitDuration, Math.max(0.1, duration - t)) }
+              : {}),
+          };
+        })
         .sort((a: { t: number }, b: { t: number }) => a.t - b.t);
       rememberFilm(`pasted settings for scene ${sel + 1}`);
       patchScene(sel, {
@@ -389,14 +404,14 @@ export function StoryFilm() {
     } catch (e) { setError((e as Error).message); }
   };
 
-  const paceScene = (s: { duration: number; dialogue: { t: number; text: string }[] }) => {
+  const paceScene = (s: { duration: number; dialogue: { t: number; text: string; duration?: number }[] }) => {
     const lines = s.dialogue.filter((l) => l.text.trim());
     if (!lines.length) return null;
     let t = 0.5;
     const dialogue = lines.map((l) => {
       const words = l.text.trim().split(/\s+/).length;
       const speak = (words / 2.5 + (l.text.match(/[,.;:!?]/g)?.length ?? 0) * 0.15) / voiceRate;
-      const line = { t: Math.round(t * 10) / 10, text: l.text };
+      const line = { t: Math.round(t * 10) / 10, text: l.text, duration: Math.round(speak * 10) / 10 };
       t += speak + 0.4;
       return line;
     });
@@ -429,7 +444,11 @@ export function StoryFilm() {
     const ratio = next / scene.duration;
     patchScene(sel, {
       duration: next,
-      dialogue: scene.dialogue.map((line) => ({ ...line, t: Math.round(line.t * ratio * 10) / 10 })),
+      dialogue: scene.dialogue.map((line) => ({
+        ...line,
+        t: Math.round(line.t * ratio * 10) / 10,
+        ...(line.duration ? { duration: Math.round(line.duration * ratio * 10) / 10 } : {}),
+      })),
     });
     setProjectMessage(`Scene ${sel + 1} is now ${next}s; subtitle times were scaled to match.`);
   };
@@ -460,10 +479,17 @@ export function StoryFilm() {
       const duration = Math.min(60, Math.max(2, Math.round(Number(next.duration) || scene.duration)));
       const dialogue = Array.isArray(next.dialogue)
         ? next.dialogue.filter((line: { text?: unknown }) => line && typeof line.text === "string")
-            .map((line: { t?: unknown; text: string }) => ({
-              t: Math.min(Math.max(0, Number(line.t) || 0), duration - 0.5),
-              text: line.text.trim(),
-            }))
+            .map((line: { t?: unknown; duration?: unknown; text: string }) => {
+              const t = Math.min(Math.max(0, Number(line.t) || 0), duration - 0.5);
+              const explicitDuration = Number(line.duration);
+              return {
+                t,
+                text: line.text.trim(),
+                ...(Number.isFinite(explicitDuration) && explicitDuration > 0
+                  ? { duration: Math.min(explicitDuration, Math.max(0.1, duration - t)) }
+                  : {}),
+              };
+            })
             .filter((line: { text: string }) => line.text)
             .sort((a: { t: number }, b: { t: number }) => a.t - b.t)
         : scene.dialogue;
@@ -589,15 +615,15 @@ export function StoryFilm() {
 
   const prepareNarration = async (
     sc: FilmPlan["scenes"][number],
-    languageOverride?: "en-IN" | "hi-IN" | "te-IN",
-    force = false,
+    languageOverride?: ExportLanguage,
+    synthesize = narrate,
   ) => {
-    if ((!narrate && !force) || !sc.dialogue.length) return [] as Array<{
-      start: number; end: number; subtitle: string; blob?: Blob; spokenText?: string; language: string;
+    if (!sc.dialogue.length) return [] as Array<{
+      start: number; subtitleEnd: number; audioEnd: number; subtitle: string; blob?: Blob; spokenText?: string; language: string;
     }>;
-    const targetLanguage = languageOverride ?? narrationLanguage;
+    const targetLanguage = languageOverride ?? (narrate ? narrationLanguage as ExportLanguage : "en-IN");
     const sourceLines = sc.dialogue.map((line) => line.text);
-    if (voiceSource === "elevenlabs" && !elevenLabsVoiceId) {
+    if (synthesize && voiceSource === "elevenlabs" && !elevenLabsVoiceId) {
       throw new Error(elevenLabsError || "Choose an ElevenLabs voice after saving the API key.");
     }
     let spokenLines = sourceLines;
@@ -621,38 +647,54 @@ export function StoryFilm() {
       }
     }
     let previousEnd = 0;
-    const prepared = [];
+    const prepared: { start: number; audioEnd: number; subtitle: string; blob?: Blob; spokenText: string; language: string }[] = [];
     for (let index = 0; index < sc.dialogue.length; index += 1) {
-      const blob = voiceSource === "bundled"
-        ? await synthesizeNarration(
-          translationLanguage,
-          spokenLines[index],
-          voiceRate,
-          voiceStyle,
-        )
-        : voiceSource === "elevenlabs"
-          ? await synthesizeElevenLabsNarration(elevenLabsVoiceId, spokenLines[index], voiceStyle)
-          : undefined;
+      const blob = synthesize
+        ? voiceSource === "bundled"
+          ? await synthesizeNarration(
+            translationLanguage,
+            spokenLines[index],
+            voiceRate,
+            voiceStyle,
+          )
+          : voiceSource === "elevenlabs"
+            ? await synthesizeElevenLabsNarration(elevenLabsVoiceId, spokenLines[index], voiceStyle)
+            : undefined
+        : undefined;
       const duration = blob
         ? await audioDuration(blob)
         : Math.max(1.5, (spokenLines[index].trim().split(/\s+/).length / (2.5 * voiceRate)) + 0.6);
-      const start = Math.max(sc.dialogue[index].t, previousEnd + 0.2);
-      const end = start + duration + 0.1;
+      // Speech can't overlap, so a long line pushes the next one (and its subtitle) later.
+      const start = synthesize ? Math.max(sc.dialogue[index].t, previousEnd + 0.2) : sc.dialogue[index].t;
+      const audioEnd = start + duration + 0.1;
       prepared.push({
         start,
-        end,
-        subtitle: sourceLines[index],
+        audioEnd,
+        subtitle: spokenLines[index],
         blob,
         spokenText: spokenLines[index],
         language: targetLanguage,
       });
-      previousEnd = end;
+      previousEnd = audioEnd;
     }
-    return prepared;
+    return prepared.map((item, index) => {
+      const nextStart = prepared[index + 1]?.start;
+      const limit = Math.max(sc.duration, synthesize ? item.audioEnd : 0);
+      const chosen = sc.dialogue[index].duration;
+      return {
+        ...item,
+        subtitleEnd: Math.min(
+          chosen && chosen > 0 ? item.start + chosen : limit,
+          nextStart !== undefined && nextStart > item.start ? nextStart : limit,
+          limit,
+        ),
+      };
+    });
   };
 
   const stopFilm = () => {
     stop.current = true;
+    cancelled.current = true;
     pausePlayback.current = false;
     setPaused(false);
     frame.current?.contentWindow?.postMessage({ channel: "p5-brush-run", type: "play" }, "*");
@@ -887,10 +929,17 @@ export function StoryFilm() {
       const dialogueInput = Array.isArray(settings.dialogue) ? settings.dialogue : current.dialogue;
       const dialogue = dialogueInput
         .filter((line) => line && typeof line.text === "string" && line.text.trim())
-        .map((line) => ({
-          t: Math.min(Math.max(0, Number(line.t) || 0), Math.max(0, duration - 0.5)),
-          text: line.text.trim(),
-        }))
+        .map((line) => {
+          const t = Math.min(Math.max(0, Number(line.t) || 0), Math.max(0, duration - 0.5));
+          const explicitDuration = Number(line.duration);
+          return {
+            t,
+            text: line.text.trim(),
+            ...(Number.isFinite(explicitDuration) && explicitDuration > 0
+              ? { duration: Math.min(explicitDuration, Math.max(0.1, duration - t)) }
+              : {}),
+          };
+        })
         .sort((a, b) => a.t - b.t);
       nextScenes[index] = {
         ...current,
@@ -1119,19 +1168,25 @@ export function StoryFilm() {
     record: boolean,
     startAt = 0,
     endAt?: number,
-    exportLanguage?: "en-IN" | "hi-IN" | "te-IN",
+    exportLanguage?: ExportLanguage,
     projectAudio?: Blob,
   ) => {
-    if (!plan) return;
+    let failure = "";
+    const fail = (message: string) => {
+      failure = message;
+      stop.current = true;
+      setError(message);
+      return failure;
+    };
+    if (!plan) return failure;
     const allScenesReady = plan.scenes.every((_, index) => slots[index]?.code || slots[index]?.model);
-    if (!allScenesReady && record) { setError("Generate or add a 2D/3D scene for every scene before exporting the full film."); return; }
+    if (!allScenesReady && record) return fail("Generate or add a 2D/3D scene for every scene before exporting the full film.");
     const ready = plan.scenes.map((_, i) => ({ s: slots[i], i })).filter((x) => (
       (x.s?.code || x.s?.model) && x.i >= startAt && (endAt === undefined || x.i <= endAt)
     ));
-    if (!ready.length) { setError("Add code or a 3D model to a scene before playing."); return; }
+    if (!ready.length) return fail("Add code or a 3D model to a scene before playing.");
     if (record && (typeof MediaRecorder === "undefined" || typeof HTMLCanvasElement.prototype.captureStream !== "function")) {
-      setError("Video recording is unavailable in this browser. Try a current version of Chrome or Edge.");
-      return;
+      return fail("Video recording is unavailable in this browser. Try a current version of Chrome or Edge.");
     }
     stop.current = false; seekPlayback.current = 0; setPlaybackSecond(0); setPlaying(true); setError(""); setView("canvas");
     pausePlayback.current = false; setPaused(false); setExporting(record);
@@ -1144,16 +1199,22 @@ export function StoryFilm() {
     let frameBitmap: ImageBitmap | null = null;
     let removeFrameCapture = () => {};
     if (record) {
-      if (voiceSource === "system") {
-        setError("System speech cannot be captured in WebM. Choose bundled or ElevenLabs voices for multilingual export.");
+      if (narrate && !projectAudio && voiceSource === "system") {
         setPlaying(false);
         setExporting(false);
-        return;
+        return fail("System speech cannot be captured in WebM. Choose bundled or ElevenLabs voices for multilingual export.");
       }
-      audioContext = new AudioContext();
-      audioDestination = audioContext.createMediaStreamDestination();
-      if (projectAudio) {
-        projectAudioBuffer = await audioContext.decodeAudioData(await projectAudio.arrayBuffer());
+      // A silent video gets no audio track: the recorder writes nothing while a track has no data.
+      if (narrate) {
+        audioContext = new AudioContext();
+        audioDestination = audioContext.createMediaStreamDestination();
+        const silence = audioContext.createConstantSource();
+        silence.offset.value = 0;
+        silence.connect(audioDestination);
+        silence.start();
+        if (projectAudio) {
+          projectAudioBuffer = await audioContext.decodeAudioData(await projectAudio.arrayBuffer());
+        }
       }
       const out = document.createElement("canvas");
       out.width = exportSettings.width; out.height = exportSettings.height;
@@ -1161,8 +1222,7 @@ export function StoryFilm() {
       if (!ctx) {
         setPlaying(false);
         setExporting(false);
-        setError("Could not create the video export canvas.");
-        return;
+        return fail("Could not create the video export canvas.");
       }
       const capture = (event: MessageEvent) => {
         if (
@@ -1247,40 +1307,52 @@ export function StoryFilm() {
       if (!mimeType) {
         cancelAnimationFrame(raf);
         removeFrameCapture();
-        setPlaying(false); setExporting(false); setError("This browser does not support WebM video export.");
-        return;
+        setPlaying(false); setExporting(false);
+        return fail("This browser does not support WebM video export.");
       }
       const stream = out.captureStream(exportSettings.fps);
-      audioDestination.stream.getAudioTracks().forEach((track) => stream.addTrack(track));
+      audioDestination?.stream.getAudioTracks().forEach((track) => stream.addTrack(track));
       recorder = new MediaRecorder(stream, { mimeType });
       recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
-      recorder.onerror = () => {
-        stop.current = true;
-        setError("The browser stopped the video export unexpectedly.");
-      };
+      recorder.onerror = () => fail("The browser stopped the video export unexpectedly.");
     }
+    // Browsers stop drawing frames in hidden tabs, so hold the recording until the tab is visible again.
+    const waitWhileHidden = async () => {
+      if (!record || !document.hidden) return false;
+      const preview = (type: "pause" | "play") =>
+        frame.current?.contentWindow?.postMessage({ channel: "p5-brush-run", type }, "*");
+      if (recorder?.state === "recording") recorder.pause();
+      await audioContext?.suspend();
+      preview("pause");
+      setBusy("Export paused. Keep this tab visible to continue.");
+      while (document.hidden && !stop.current) await sleep(200);
+      preview("play");
+      await audioContext?.resume();
+      if (recorder?.state === "paused") recorder.resume();
+      setBusy("");
+      return true;
+    };
     for (const { s, i } of ready) {
       if (stop.current) break;
       const sc = plan.scenes[i];
       setSel(i); setProgress(`Scene ${i + 1} of ${plan.scenes.length}`);
       let preparedNarration: Awaited<ReturnType<typeof prepareNarration>> = [];
-      if ((narrate || record) && !projectAudioBuffer) {
+      if (exportSettings.subtitles || (narrate && !projectAudioBuffer)) {
         const languageLabel = exportLanguage ?? narrationLanguage;
-        setBusy(`Preparing ${languageLabel} narration for scene ${i + 1}…`);
+        setBusy(`Preparing ${languageLabel} ${narrate ? "narration and subtitles" : "subtitles"} for scene ${i + 1}…`);
         try {
-          preparedNarration = await prepareNarration(sc, exportLanguage, record);
+          preparedNarration = await prepareNarration(sc, exportLanguage, narrate && !projectAudioBuffer);
         } catch (error) {
-          stop.current = true;
-          setError((error as Error).message);
+          fail((error as Error).message);
           setBusy("");
           break;
         }
         setBusy("");
       }
+      await waitWhileHidden();
       const loaded = await runScene(s, sc.duration);
       if (!loaded) {
-        stop.current = true;
-        setError(`Scene ${i + 1} could not be previewed, so the film was not exported.`);
+        fail(`Scene ${i + 1} could not be previewed, so the film was not exported. If the preview box stays blank, close this tab and open Astrax in Edge or Chrome.`);
         break;
       }
       if (recorder?.state === "inactive") recorder.start();
@@ -1293,7 +1365,9 @@ export function StoryFilm() {
       const narrationScale = projectAudioBuffer
         ? Math.max(1, projectAudioBuffer.duration / sourceDuration)
         : 1;
-      const narrationEnd = preparedNarration.at(-1)?.end ?? sc.duration * narrationScale;
+      const narrationEnd = narrate
+        ? preparedNarration.at(-1)?.audioEnd ?? sc.duration * narrationScale
+        : sc.duration * narrationScale;
       const total = Math.max(sc.duration * narrationScale, narrationEnd) * 1000;
       let activeNarration = -1;
       if (projectAudioBuffer && audioDestination && audioContext && i === ready[0].i) {
@@ -1303,6 +1377,10 @@ export function StoryFilm() {
         source.start();
       }
       while (elapsed < total && !stop.current) {
+        if (await waitWhileHidden()) {
+          last = performance.now();
+          continue;
+        }
         if (pausePlayback.current) {
           await sleep(80);
           last = performance.now();
@@ -1314,20 +1392,16 @@ export function StoryFilm() {
         last = now;
         const t = elapsed / 1000;
         setPlaybackSecond(t);
-        const lineIndex = projectAudioBuffer
-          ? sc.dialogue.reduce((found, line, index) => (line.t * narrationScale <= t ? index : found), -1)
-          : preparedNarration.findIndex((item) => item.start <= t && t < item.end);
-        const nextLine = lineIndex >= 0 ? sc.dialogue[lineIndex + 1] : undefined;
-        current = projectAudioBuffer
-          ? lineIndex >= 0 && (!nextLine || t < nextLine.t * narrationScale)
-            ? sc.dialogue[lineIndex].text
-            : ""
-          : lineIndex >= 0 ? preparedNarration[lineIndex].subtitle : "";
-        if (lineIndex !== activeNarration) {
-          activeNarration = lineIndex;
+        const subtitleIndex = preparedNarration.findIndex((item) =>
+          item.start * narrationScale <= t && t < item.subtitleEnd * narrationScale
+        );
+        current = subtitleIndex >= 0 ? preparedNarration[subtitleIndex].subtitle : "";
+        const narrationIndex = preparedNarration.findIndex((item) => item.start <= t && t < item.audioEnd);
+        if (narrationIndex !== activeNarration) {
+          activeNarration = narrationIndex;
           cancelNarration();
-          if (!projectAudioBuffer && lineIndex >= 0) {
-            const prepared = preparedNarration[lineIndex];
+          if (narrate && !projectAudioBuffer && narrationIndex >= 0) {
+            const prepared = preparedNarration[narrationIndex];
             if (prepared.blob) {
               if (record && audioContext && audioDestination) {
                 const buffer = await audioContext.decodeAudioData(await prepared.blob.arrayBuffer());
@@ -1366,9 +1440,12 @@ export function StoryFilm() {
       recorder.onstop = () => {
         cancelAnimationFrame(raf);
         removeFrameCapture();
-        if (stop.current) return;
+        if (stop.current) {
+          resolve();
+          return;
+        }
         if (!chunks.length) {
-          setError("The browser produced an empty video. No file was downloaded.");
+          fail("The browser produced an empty video. No file was downloaded.");
           resolve();
           return;
         }
@@ -1388,35 +1465,50 @@ export function StoryFilm() {
     cancelAnimationFrame(raf);
     if (recorder?.state !== "recording") removeFrameCapture();
     if (!stop.current) setPlaybackSecond(0);
+    return failure;
   };
 
-  const exportMultilingualFilm = async () => {
-    if (voiceSource === "system") {
-      setError("Choose bundled or ElevenLabs voices before exporting three narrated videos. Windows system speech cannot be captured into WebM.");
+  const exportFilm = async () => {
+    if (narrate && !customAudio && voiceSource === "system") {
+      setError("Windows system speech cannot be captured into WebM. Choose bundled/ElevenLabs narration, upload an MP3, or turn narration off.");
       return;
     }
+    const failures: string[] = [];
+    let completed = 0;
+    cancelled.current = false;
     try {
-      for (const language of ["en-IN", "hi-IN", "te-IN"] as const) {
-        if (stop.current) break;
-        setProgress(`Exporting ${language} narrated WebM…`);
-        const languageId = language.startsWith("hi") ? "hindi" : language.startsWith("te") ? "telugu" : "english";
-        const spoken = plan.scenes.flatMap((scene) => {
-          if (languageId === "english") return scene.dialogue.map((line) => line.text);
-          const translated = scene.narration?.[languageId];
-          if (translated?.length === scene.dialogue.length) return translated;
-          throw new Error(`Scene "${scene.title}" is missing its ${languageId} narration track.`);
-        });
-        const projectAudio = voiceSource === "elevenlabs"
-          ? await synthesizeElevenLabsNarration(elevenLabsVoiceId, spoken.join("\n\n"), voiceStyle)
-          : undefined;
-        await playFilm(true, 0, undefined, language, projectAudio);
+      const languages = !exportSettings.subtitles && !narrate
+        ? ["en-IN" as const]
+        : exportLanguages.length ? exportLanguages : ["en-IN" as const];
+      for (const language of languages) {
+        const bundledVoiceId = language.startsWith("hi") ? "hindi" : language.startsWith("te") ? "telugu" : "english";
+        if (
+          narrate
+          && !customAudio
+          && voiceSource === "bundled"
+          && !voices.find((voice) => voice.id === bundledVoiceId)?.available
+        ) {
+          failures.push(`${language}: the bundled ${bundledVoiceId} voice is unavailable; choose ElevenLabs, upload an MP3, or turn narration off`);
+          continue;
+        }
+        if (cancelled.current) break;
+        setProgress(`Exporting ${language} WebM${narrate ? " with narration" : ""}…`);
+        const failure = await playFilm(true, 0, undefined, language, narrate && customAudio ? customAudio : undefined);
+        if (cancelled.current) break;
+        if (failure) failures.push(`${language}: ${failure}`);
+        else completed += 1;
       }
     } catch (error) {
-      setError((error as Error).message);
+      failures.push((error as Error).message);
+    } finally {
       setPlaying(false);
       setExporting(false);
+      setProgress("");
     }
-    setProgress("");
+    setError(failures.length
+      ? `${completed ? `Downloaded ${completed} video(s). ` : ""}${failures.join("; ")}`
+      : "",
+    );
   };
 
   useEffect(() => {
@@ -1690,6 +1782,51 @@ export function StoryFilm() {
                     </select>
                   </label>
                   <label><input type="checkbox" checked={exportSettings.subtitles} onChange={(event) => setExportSettings((current) => ({ ...current, subtitles: event.target.checked }))} /> Burn subtitles</label>
+                  <label><input type="checkbox" checked={narrate} onChange={(event) => { setNarrate(event.target.checked); if (!event.target.checked) cancelNarration(); }} /> Include narration audio</label>
+                  <div className="film-export-languages" aria-label="Export subtitle and narration languages">
+                    <strong>Languages</strong>
+                    {([
+                      ["en-IN", "English"],
+                      ["hi-IN", "Hindi"],
+                      ["te-IN", "Telugu"],
+                    ] as const).map(([language, label]) => (
+                      <label key={language}>
+                        <input
+                          type="checkbox"
+                          checked={exportLanguages.includes(language)}
+                          onChange={(event) => setExportLanguages((current) =>
+                            event.target.checked
+                              ? [...current.filter((item) => item !== language), language]
+                              : current.filter((item) => item !== language)
+                          )}
+                        /> {label}
+                      </label>
+                    ))}
+                  </div>
+                  <div className="film-custom-audio"><strong>Your MP3</strong>
+                    <button className="button secondary compact" onClick={() => customAudioFile.current?.click()}>
+                      <Upload size={14} /> {customAudio?.name ?? "Choose audio"}
+                    </button>
+                    <input
+                      ref={customAudioFile}
+                      type="file"
+                      accept=".mp3,audio/mpeg"
+                      hidden
+                      onChange={(event) => {
+                        const file = event.target.files?.[0];
+                        if (!file) return;
+                        if (!/\.mp3$/i.test(file.name) && file.type !== "audio/mpeg") {
+                          setError("Choose an MP3 audio file.");
+                          event.target.value = "";
+                          return;
+                        }
+                        setCustomAudio(file);
+                        setNarrate(true);
+                        setError("");
+                      }}
+                    />
+                    {customAudio && <button className="button secondary compact" onClick={() => setCustomAudio(null)}>Remove</button>}
+                  </div>
                   <label>Subtitle size
                     <input type="range" min={50} max={160} step={5} value={exportSettings.subtitleSize}
                       onChange={(event) => setExportSettings((current) => ({ ...current, subtitleSize: Number(event.target.value) }))} />
@@ -1706,12 +1843,22 @@ export function StoryFilm() {
                     </select>
                   </label>
                   <span className="resolution-badge">{exportSettings.width} × {exportSettings.height}</span>
-                  <small>Fill/crop keeps the frame full. Lower zoom reveals more; higher zoom enlarges the subject.</small>
+                  <small>
+                    Choose one or more languages. English/Hindi/Telugu subtitles are exported with matching narration;
+                    with both toggled off, Astrax makes one silent video. Uploaded audio plays as the full-film soundtrack.
+                  </small>
+                  <button
+                    className="button primary compact"
+                    disabled={playing || !allScenesReady}
+                    onClick={() => void exportFilm()}
+                  >
+                    <Download size={14} /> Export WebM
+                  </button>
                 </div>
               )}
             </details>
 
-            <div ref={stagePanel} className={`film-stage-panel ${fullscreen ? "is-fullscreen" : ""}`}>
+            <div ref={stagePanel} className={`film-stage-panel ${fullscreen ? "is-fullscreen" : ""} ${exporting ? "is-exporting" : ""}`}>
               <div className="film-stage" style={{
                 display: view === "canvas" ? "block" : "none",
                 aspectRatio: `${exportSettings.width} / ${exportSettings.height}`,
@@ -1736,7 +1883,7 @@ export function StoryFilm() {
                   <span className="film-time">{playbackSecond.toFixed(1)} / {scene?.duration ?? 0}s</span>
                   <span className="transport-hint">Space · ←/→ 10s</span>
                   <button className="icon-button" title="Fullscreen canvas" aria-label="Fullscreen canvas" onClick={toggleFullscreen}>{fullscreen ? <Minimize2 size={17} /> : <Maximize2 size={17} />}</button>
-                  <button className="icon-button" title="Export English, Hindi, and Telugu WebMs with narration" aria-label="Export multilingual narrated WebMs" disabled={playing || !allScenesReady} onClick={() => void exportMultilingualFilm()}><Download size={16} /></button>
+                  <button className="icon-button" title="Export selected video, subtitle, and narration options" aria-label="Export configured WebM" disabled={playing || !allScenesReady} onClick={() => void exportFilm()}><Download size={16} /></button>
                 </div>
                 {previewError && (
                   <div className="film-preview-error" role="alert">
@@ -1813,7 +1960,7 @@ export function StoryFilm() {
                   <label title="Stretch or compress the animation so one loop fits this scene's duration">
                     <input type="checkbox" checked={fitAnimation} onChange={(e) => setFitAnimation(e.target.checked)} /> Fit animation
                   </label>
-                  <label title="Use a translated Hindi/Telugu narration track while keeping English subtitles; narration is not included in WebM">
+                  <label title="Use a generated or uploaded narration track in preview and exported WebM files">
                     <input type="checkbox" checked={narrate} onChange={(e) => { setNarrate(e.target.checked); if (!e.target.checked) cancelNarration(); }} /> Narrate
                   </label>
                   {narrate && (
@@ -1824,7 +1971,7 @@ export function StoryFilm() {
                         <option value="elevenlabs">ElevenLabs</option>
                       </select>
                       <select value={narrationLanguage} onChange={(e) => {
-                        const language = e.target.value;
+                        const language = e.target.value as ExportLanguage;
                         setNarrationLanguage(language);
                         setVoiceName(language.startsWith("hi") ? "hindi" : language.startsWith("te") ? "telugu" : "english");
                       }} title="Narration language">
@@ -1884,7 +2031,7 @@ export function StoryFilm() {
                       : voiceSource === "system"
                         ? "Uses installed Microsoft/Windows speech voices. Install additional language voices in Windows Settings."
                         : elevenLabsError || "Uses ElevenLabs for expressive multilingual narration. API key and usage stay in your ElevenLabs account."}
-                    {" "}Narration is preview-only and is not yet mixed into WebM.
+                    {" "}Generated narration is mixed into exported WebM files. An uploaded MP3 overrides generated narration.
                   </small>}
                 </div>
                   </div>
@@ -1896,7 +2043,22 @@ export function StoryFilm() {
                 {scene.dialogue.map((d, k) => (
                   <div className="film-row subtitle-line" key={k}>
                     <input title="Subtitle start time in seconds" type="number" step={0.5} min={0} style={{ width: 70 }} value={d.t}
-                      onChange={(e) => patchScene(sel, { dialogue: scene.dialogue.map((x, j) => j === k ? { ...x, t: Number(e.target.value) } : x) })} />
+                      onChange={(e) => patchScene(sel, { dialogue: scene.dialogue.map((x, j) => j === k ? { ...x, t: Math.min(scene.duration, Math.max(0, Number(e.target.value) || 0)) } : x) })} />
+                    <input
+                      title="Subtitle duration in seconds; leave blank to continue until the next subtitle"
+                      aria-label={`Subtitle ${k + 1} duration`}
+                      type="number"
+                      step={0.1}
+                      min={0.1}
+                      max={Math.max(0.1, scene.duration - d.t)}
+                      style={{ width: 70 }}
+                      value={d.duration ?? ""}
+                      placeholder="auto"
+                      onChange={(e) => {
+                        const value = e.target.value === "" ? undefined : Math.min(Math.max(0.1, Number(e.target.value) || 0.1), Math.max(0.1, scene.duration - d.t));
+                        patchScene(sel, { dialogue: scene.dialogue.map((x, j) => j === k ? { ...x, duration: value } : x) });
+                      }}
+                    />
                     <input className="film-grow" aria-label={`Subtitle ${k + 1}`} value={d.text}
                       onChange={(e) => patchScene(sel, { dialogue: scene.dialogue.map((x, j) => j === k ? { ...x, text: e.target.value } : x) })} />
                     <button className="icon-button danger" title={`Delete subtitle ${k + 1}`} onClick={() => patchScene(sel, { dialogue: scene.dialogue.filter((_, j) => j !== k) })}><Trash2 size={15} /></button>
