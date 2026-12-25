@@ -18,6 +18,7 @@ from .story import (
     NARRATION_TRANSLATION_SYSTEM,
     STORY_MODE,
     STORY_SYSTEM,
+    HUMAN_RIG_PROMPT,
     narration_translation_task,
     normalize_story,
     story_task,
@@ -89,7 +90,7 @@ _SYSTEM_PROMPT = (
     "separate background/midground/subject/effects/foreground layers, foreground occlusion, "
     "parallax, interpolation helpers, and enough code to fully direct the scene. A short sketch, "
     "single generic subject symbol, or purely procedural movement is not acceptable.\n\n"
-    f"{_API_CONTEXT}"
+    f"{_API_CONTEXT}\n\n{HUMAN_RIG_PROMPT}"
 )
 
 
@@ -444,9 +445,11 @@ def _repair_brush_state(code: str) -> str:
 def _validate_code(code: str, prompt: str = "") -> None:
     if code.lstrip().startswith("{"):
         raise ValueError("The provider returned a JSON envelope instead of JavaScript.")
-    required = ("function setup", "function draw", "brush.")
+    required = ("function setup", "function draw")
     if missing := [item for item in required if item not in code]:
         raise ValueError(f"The generated sketch is incomplete; missing: {', '.join(missing)}")
+    if not any(call in code for call in ("brush.", "drawHuman(", "human.draw(", "human.lineup(")):
+        raise ValueError("The generated sketch is incomplete; missing: brush. or drawHuman()")
     _validate_balanced_code(code)
     invalid_signatures = (
         (r"brush\.line\(\s*\[", "brush.line must receive x1, y1, x2, y2."),
@@ -511,6 +514,8 @@ def _is_animated_prompt(prompt: str) -> bool:
 
 
 def _validate_subjects(code: str) -> None:
+    if any(call in code for call in ("drawHuman(", "human.draw(", "human.lineup(")):
+        return
     subject_shapes = len(re.findall(
         r"\b(?:brush\.)?(?:polygon|circle|ellipse|polyN|bPoly|bCirc)\s*\(",
         code,

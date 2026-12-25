@@ -4,6 +4,10 @@ import json
 import re
 from contextvars import ContextVar
 
+from .paths import SHARED
+
+HUMAN_RIG_PROMPT = (SHARED / "human-rig-prompt.txt").read_text(encoding="utf-8")
+
 STORY_MODE: ContextVar[bool] = ContextVar("studio_story_mode", default=False)
 NARRATION_TRANSLATION_MODE: ContextVar[bool] = ContextVar("studio_narration_translation_mode", default=False)
 
@@ -145,6 +149,7 @@ def claude_prompt(film_title: str, scene: dict, index: int, total: int) -> str:
         "from many detailed shapes (not simple blobs), secondary motion, camera movement, particles, clear story beats over time.\n"
         "- Keep the same character designs and color palette across all scenes of this film.\n"
         "- Put key colors and timings in named constants at the top so they are easy to edit.\n\n"
+        f"{HUMAN_RIG_PROMPT}\n"
         "REPLY FORMAT (legacy single-scene mode; the full-film UI may instead request one complete Astrax project JSON):\n"
         "A) Default: only the p5.js code in a single javascript code block.\n"
         "B) If a 3D asset from the library above is the best way to show this scene, reply ONLY with JSON: "

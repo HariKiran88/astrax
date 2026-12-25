@@ -327,6 +327,22 @@ def test_rejects_vector_arguments_for_numeric_brush_primitives():
         raise AssertionError("Expected invalid brush signature to be rejected")
 
 
+def test_accepts_bundled_human_characters_without_brush():
+    code = """
+    const STUDIO_LOOP_SECONDS = 4;
+    function setup() { createCanvas(960, 640); }
+    function draw() {
+      background("#e9e4da");
+      human.draw({ preset: "adult-a", x: 480, y: 560, pose: "walk", phase: 0.25 });
+    }
+    """
+    _validate_code(code, "a person walking")
+    _validate_code(
+        code.replace('human.draw({ preset: "adult-a",', 'drawHuman({ look: "villager",'),
+        "a person walking",
+    )
+
+
 def test_unwraps_nested_provider_json():
     content = json.dumps(
         {

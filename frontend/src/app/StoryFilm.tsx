@@ -3,6 +3,7 @@ import { Box, Braces, ChevronLeft, ChevronRight, Copy, Download, FileJson, GripV
 import { clearAssets, deleteProject, downloadModel, generateSketch, listAssets, listBundledVoices, listElevenLabsVoices, listProjects, loadProject, planStory, refineFilm, refineSketch, saveProject, searchModels, synthesizeElevenLabsNarration, synthesizeNarration, translateNarration, type Asset, type BundledVoice, type Candidate, type ElevenLabsVoice, type FilmExportSettings, type FilmPlan } from "../lib/api";
 import { buildFilmBundle, makeFilmArtifact, parseFilmReply, readFilmBundle } from "../lib/filmArtifact";
 import { TextEditor } from "./TextEditor";
+import HUMAN_RIG_PROMPT from "../../../shared/human-rig-prompt.txt?raw";
 
 type Model = { url: string; clip: string; camera: string; clips?: string[] };
 type Slot = { code: string; status: string; model?: Model };
@@ -36,7 +37,7 @@ function makeSceneDraft(index: number, title = `Scene ${index + 1}`): FilmPlan["
     duration: 8,
     transition: "cut",
     dialogue: [],
-    claudePrompt: `You are an expert 2D animator. Create scene ${index + 1}. Show: Describe this scene. The scene lasts 8 seconds. Keep the existing film's character designs and visual style. Return a complete p5.js 2.4 sketch with setup() and draw(). Do not draw subtitles; Astrax adds them.`,
+    claudePrompt: `You are an expert 2D animator. Create scene ${index + 1}. Show: Describe this scene. The scene lasts 8 seconds. Keep the existing film's character designs and visual style. Return a complete p5.js 2.4 sketch with setup() and draw(). Do not draw subtitles; Astrax adds them.\n\n${HUMAN_RIG_PROMPT}`,
   };
 }
 
@@ -858,6 +859,7 @@ export function StoryFilm() {
       "13. Preserve exportSettings. Respect arbitrary aspect ratios by composing the important action in the central safe area; Astrax crops/zooms during preview and export.",
       "14. dialogue.text stays in English for subtitles. If a scene needs Hindi or Telugu commentary, add narration: {\"hindi\":[translated line for every dialogue item],\"telugu\":[translated line for every dialogue item]}. Never translate English dialogue itself or feed English words to an Indian-language voice.",
       "",
+      HUMAN_RIG_PROMPT,
       "AVAILABLE 3D CATALOG (optional; use direct URL only when it is clearly better than 2D):",
       catalog || "(none)",
       assetBlock(),

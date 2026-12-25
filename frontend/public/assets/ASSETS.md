@@ -1,5 +1,20 @@
 # Asset provenance
 
+## runtime/human-rig.js
+
+- Asset: Original procedural multi-angle human rig (`drawHuman`); usage is in `shared/human-rig-prompt.txt`
+
+## runtime/human-library.js
+
+- Asset: Four original procedural human character presets and seven reusable poses
+- Creator: Astrax
+- Source: Original code in this repository
+- License: MIT, covered by the repository license
+- Features: Four contemporary figures and one Krishna-inspired preset, fully clothed figures,
+  editable anatomy proportions, skin/hair/clothing palettes,
+  front-facing facial features, directional shadows, and deterministic walk/run/wave/gesture poses
+- Notes: Drawn entirely with p5.js primitives; no external image, model, font, or network dependency.
+
 All bundled visual references are public-domain or CC0 assets.
 
 ## docklands-02.webp

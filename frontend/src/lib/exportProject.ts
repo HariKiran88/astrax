@@ -8,10 +8,12 @@ async function asset(url: string) {
 }
 
 export async function exportProject(entry: HistoryEntry) {
-  const [p5, p5Brush, visualLibrary, visualCatalogText, assetCredits] = await Promise.all([
+  const [p5, p5Brush, visualLibrary, humanLibrary, humanRig, visualCatalogText, assetCredits] = await Promise.all([
     asset("/vendor/p5.min.js"),
     asset("/vendor/p5.brush.js"),
     asset("/runtime/visual-library.js"),
+    asset("/runtime/human-library.js"),
+    asset("/runtime/human-rig.js"),
     asset("/assets/visual-catalog.json"),
     asset("/assets/ASSETS.md"),
   ]);
@@ -28,6 +30,8 @@ export async function exportProject(entry: HistoryEntry) {
   zip.file("vendor/p5.min.js", p5);
   zip.file("vendor/p5.brush.js", p5Brush);
   zip.file("vendor/visual-library.js", visualLibrary);
+  zip.file("vendor/human-library.js", humanLibrary);
+  zip.file("vendor/human-rig.js", humanRig);
   zip.file("assets/visual-catalog.json", visualCatalogText);
   zip.file("assets/ASSETS.md", assetCredits);
   for (const reference of referenceFiles) {
@@ -44,6 +48,8 @@ export async function exportProject(entry: HistoryEntry) {
   <script src="./vendor/p5.min.js"></script>
   <script src="./vendor/p5.brush.js"></script>
   <script src="./vendor/visual-library.js"></script>
+  <script src="./vendor/human-library.js"></script>
+  <script src="./vendor/human-rig.js"></script>
 </head>
 <body style="margin:0;display:grid;place-items:center;min-height:100vh;background:#f4f0e8">
   <script src="./sketch.js"></script>
