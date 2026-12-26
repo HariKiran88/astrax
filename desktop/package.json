@@ -1,7 +1,7 @@
 {
   "name": "astrax",
   "productName": "Astrax",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "private": true,
   "description": "AI animation studio: turn stories into p5.js films with narration",
   "author": "HariKiran88",

@@ -470,7 +470,7 @@ function drawDrape(side, color, stripe, B, S, proj, t) {
 /* ---------- head ---------- */
 function drawHead(B, L, center, yaw, t, mouth, M) {
   const hw = B.head, c = Math.cos(rad(yaw)), s = Math.sin(rad(yaw));
-  const tilt = M.tilt + B.brow * 9, curve = B.brow && M.curve === 7 ? -4 : M.curve, gape = Math.max(mouth, M.open);
+  const tilt = M.tilt + B.brow * 9, curve = B.brow && M.curve === 7 ? -4 : M.curve, gape = Math.max(mouth * 0.6, M.open);
   const half = Math.hypot(hw * c, hw * 1.06 * s);
   const front = hw * 0.3 * s;
   const [wide, long] = FACES[L.face] || FACES.oval;
@@ -561,16 +561,26 @@ function drawHead(B, L, center, yaw, t, mouth, M) {
     if (L.beard) {
       part(curved([[mid.x - hw * 0.8 * k, hw * 0.3], [mid.x, hw * 0.5], [mid.x + hw * 0.8 * k, hw * 0.3], [mid.x + hw * 0.62 * k, hw * 1.15], [mid.x, hw * 1.75], [mid.x - hw * 0.62 * k, hw * 1.15]]), L.hair, mid.x - hw, mid.x + hw, 0.18);
     }
-    const my = hw * 0.63, mw = hw * (gape > 0.9 ? 0.42 : 0.3) * k;
+    // One mouth shape: the lower lip drops from the smile line, so no second line is left behind.
+    // Turned sideways it stays inside the face instead of shrinking to a sliver on the edge.
+    const my = hw * 0.63, mw = hw * (gape > 0.9 ? 0.42 : 0.3) * Math.max(k, Math.abs(s) * 0.55);
+    const mx = mid.x - s * mw * 0.6, left = mx - mw, right = mx + mw, corner = my - 2;
     if (gape > 0.08) {
-      const h = 3 + gape * hw * 0.2;
+      const upper = my + curve * 0.5, lower = upper + 4 + gape * hw * 0.62;
+      const mouthShape = new Path2D(`M ${left} ${corner} Q ${mx} ${upper} ${right} ${corner} Q ${mx} ${lower} ${left} ${corner} Z`);
+      const teethTop = (corner + upper) / 2, depth = (lower - upper) / 2;
+      ctx.save();
       ctx.fillStyle = '#3a0c18';
-      ctx.fill(oval(mid.x, my + h * 0.6, mw * 0.85, h));
-      if (L.fangs || gape > 0.9) [-1, 1].forEach((side) => part(poly([[mid.x + side * mw * 0.62, my], [mid.x + side * mw * 0.3, my], [mid.x + side * mw * 0.48, my + h * (L.fangs ? 1.3 : 0.6)]]), '#fff8e8', mid.x - mw, mid.x + mw, 0));
+      ctx.fill(mouthShape);
+      ctx.clip(mouthShape);
+      if (L.fangs || gape > 0.9) [-1, 1].forEach((side) => part(poly([[mx + side * mw * 0.66, teethTop - 4], [mx + side * mw * 0.24, teethTop - 4], [mx + side * mw * 0.45, teethTop + depth * (L.fangs ? 0.95 : 0.6)]]), '#fff8e8', left, right, 0));
+      ctx.restore();
+      ink(mouthShape, '#8c2f52', 4);
+    } else {
+      ink(`M ${left} ${corner} Q ${mx} ${my + curve} ${right} ${corner}`, '#8c2f52', 5);
+      ink(`M ${mx - mw * 0.55} ${my + 10} Q ${mx} ${my + 15} ${mx + mw * 0.55} ${my + 10}`, '#b85a7c', 5);
     }
-    ink(`M ${mid.x - mw} ${my - 2} Q ${mid.x} ${my + curve} ${mid.x + mw} ${my - 2}`, '#8c2f52', 5);
-    if (gape <= 0.08) ink(`M ${mid.x - mw * 0.55} ${my + 10} Q ${mid.x} ${my + 15} ${mid.x + mw * 0.55} ${my + 10}`, '#b85a7c', 5);
-    if (L.moustache) part(new Path2D(`M ${mid.x} ${my - 16} Q ${mid.x - mw} ${my - 20} ${mid.x - mw * 1.7} ${my + 6} Q ${mid.x - mw * 0.8} ${my - 2} ${mid.x} ${my - 6} Q ${mid.x + mw * 0.8} ${my - 2} ${mid.x + mw * 1.7} ${my + 6} Q ${mid.x + mw} ${my - 20} ${mid.x} ${my - 16} Z`), L.hair, mid.x - mw * 2, mid.x + mw * 2, 0);
+    if (L.moustache) part(new Path2D(`M ${mx} ${my - 16} Q ${mx - mw} ${my - 20} ${mx - mw * 1.7} ${my + 6} Q ${mx - mw * 0.8} ${my - 2} ${mx} ${my - 6} Q ${mx + mw * 0.8} ${my - 2} ${mx + mw * 1.7} ${my + 6} Q ${mx + mw} ${my - 20} ${mx} ${my - 16} Z`), L.hair, mx - mw * 2, mx + mw * 2, 0);
     if (L.divine) {
       ink(`M ${mid.x} ${-hw * 0.8} L ${mid.x} ${-hw * 0.36}`, '#e0242c', 4);
     }
