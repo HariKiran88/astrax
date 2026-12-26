@@ -32,6 +32,7 @@ const LOOKS = {
   grandmother: { body: 'woman', skin: '#bd8763', hair: '#d9d5cd', hairStyle: 'bun', bottom: '#e8e0cc', trim: '#9c2f3a', sash: '#9c2f3a', scarf: null, top: '#8a3b46', style: 'sari', earrings: true, bindi: true, stoop: 16 },
   girl: { body: 'child', skin: '#cf9268', hair: '#1c100a', hairStyle: 'braid', bottom: '#d8467a', trim: '#ffd36a', sash: '#f0b83a', scarf: null, top: '#3f8fbf', style: 'skirt', earrings: true },
   merchant: { body: 'heavy', skin: '#c99068', hair: '#1a110c', bottom: '#efe2c4', trim: '#c4953c', sash: '#2f5d4a', scarf: null, top: '#8a5a9c', style: 'dhoti', turban: '#d8552e', moustache: true, face: 'round' },
+  lakshmi: { body: 'woman', skin: '#e2a878', hair: '#140c0a', hairStyle: 'long', bottom: '#c81e3c', trim: '#ffcf4d', sash: '#e9b53c', scarf: null, top: '#d98a12', style: 'sari', crown: true, earrings: true, bindi: true },
 };
 
 let ctx;
@@ -133,6 +134,8 @@ const MOODS = {
   sad: { tilt: -13, lift: 1, eye: 0.75, curve: -9, open: 0 },
   fear: { tilt: -9, lift: 10, eye: 1.3, curve: -4, open: 0.45 },
   roar: { tilt: 17, lift: -2, eye: 0.85, curve: -6, open: 1.1 },
+  sleep: { tilt: -2, lift: 0, eye: 0, curve: 9, open: 0 },
+  divine: { tilt: -2, lift: 6, eye: 1.3, curve: 11, open: 0 },
 };
 
 /* ---------- poses: angles in degrees ---------- */
@@ -178,6 +181,17 @@ const POSES = {
   }),
   sit: (t) => ({ legL: [86, 86, 5], legR: [86, 86, 5], armL: [10, 30, -6, 74], armR: [10, 30, -6, 74], headTurn: 6 * beat(t, 0.25) }),
   hold: () => ({ armR: [20, 14, 14, 78] }),
+  // Explicit joint positions: [elbow, wrist] from the shoulder, [knee, ankle] from the hip.
+  // The left side is underneath when reclining: that hand cradles the head.
+  recline: () => ({
+    headX: -45, mouth: 0,
+    points: { armL: [[-95, 75], [6, -72]], armR: [[46, 128], [-6, 222]], legL: [[0, 232], [6, 458]], legR: [[58, 196], [-52, 372]] },
+  }),
+  // Kneeling on the ground, both hands reaching to the left.
+  serve: (t) => ({
+    headX: -18,
+    points: { armL: [[-50, 95], [-150, 128 + 8 * beat(t, 0.5)]], armR: [[-118, 92], [-236, 134 - 8 * beat(t, 0.5)]], legL: [[-70, 70], [-6, 96]], legR: [[86, 66], [24, 96]] },
+  }),
   carry: () => ({ armR: [46, 24, -12, 172] }),
 };
 
@@ -192,8 +206,9 @@ function buildSkeleton(B, pose, t) {
   const legs = [['legL', -1], ['legR', 1]].map(([key, side]) => {
     const [pitch, knee, spread] = pose[key];
     const hip = [side * B.hips * 0.55, 0, 0];
-    const kneeP = bone(hip, B.thigh, spread, pitch, side);
-    const ankle = bone(kneeP, B.shin, spread, pitch - knee, side);
+    const at = pose.points && pose.points[key];
+    const kneeP = at ? [hip[0] + at[0][0], at[0][1], 0] : bone(hip, B.thigh, spread, pitch, side);
+    const ankle = at ? [hip[0] + at[1][0], at[1][1], 0] : bone(kneeP, B.shin, spread, pitch - knee, side);
     return { side, hip, knee: kneeP, ankle };
   });
   // Put whichever foot is lowest on the ground, which gives walk bob and sitting for free.
@@ -207,11 +222,14 @@ function buildSkeleton(B, pose, t) {
   const arms = [['armL', 'handL', -1], ['armR', 'handR', 1]].map(([key, hand, side]) => {
     const [spread, pitch, foreSpread, forePitch] = pose[key];
     const shoulder = up(side * (B.shoulder - B.arm * 0.85), shoulderH);
-    const elbow = bone(shoulder, B.upper, spread, pitch, side);
-    const wrist = bone(elbow, B.fore, foreSpread, forePitch, side);
+    const at = pose.points && pose.points[key];
+    const reach = (p) => [shoulder[0] + p[0], shoulder[1] + p[1], shoulder[2]];
+    const elbow = at ? reach(at[0]) : bone(shoulder, B.upper, spread, pitch, side);
+    const wrist = at ? reach(at[1]) : bone(elbow, B.fore, foreSpread, forePitch, side);
     return { side, shoulder, elbow, wrist, hand: pose[hand] };
   });
-  return { legs, arms, up, pelvisY, neck: up(0, B.torso + 14 + breath), head: up(0, B.torso + 30 + B.head * 1.18 + breath, 4) };
+  const headX = pose.headX || 0;
+  return { legs, arms, up, pelvisY, neck: up(headX * 0.6, B.torso + 14 + breath), head: up(headX, B.torso + 30 + B.head * 1.18 + breath, 4) };
 }
 
 /* ---------- hand-held props, drawn upright at the wrist; facing is -1..1 ---------- */
@@ -499,7 +517,7 @@ function drawHead(B, L, center, yaw, t, mouth, M) {
     ink(shape, toneHex(L.skin, -0.35), 2);
   }
 
-  const blink = (t % 3.3) > 3.15 ? 0.12 : 1;
+  const blink = M.eye === 0 ? 0.04 : (t % 3.3) > 3.15 ? 0.12 : 1;
   [-27, 27].forEach((lon) => {
     const e = place(lon, hw * 0.93);
     if (e.k < 0.14) return;
@@ -572,7 +590,7 @@ function drawHead(B, L, center, yaw, t, mouth, M) {
     part(new Path2D(`M ${-w} ${-hw * 0.58} C ${-w * 1.15} ${-hw * 1.45} ${-w * 0.5} ${-hw * 1.75} 0 ${-hw * 1.72} C ${w * 0.5} ${-hw * 1.75} ${w * 1.15} ${-hw * 1.45} ${w} ${-hw * 0.58} Q 0 ${-hw * 1.0} ${-w} ${-hw * 0.58} Z`), L.turban, -w, w);
     [0, 0.3, 0.58].forEach((d) => ink(`M ${-w * 0.95} ${-hw * (0.72 + d)} Q ${w * 0.1} ${-hw * (1.05 + d)} ${w * 0.8} ${-hw * (1.02 + d * 0.7)}`, toneHex(L.turban, -0.3), 4));
   }
-  if (L.divine || L.crown) crown(hw, half, s, L.divine);
+  if (L.divine || L.crown) crown(hw, half, s, L.divine && L.feather !== false);
   ctx.restore();
 }
 
@@ -658,10 +676,10 @@ function chakra(x, y, r, t) {
 }
 
 /* ---------- the one call you need ---------- */
-function drawHuman({ x, y, size = 1, yaw = 0, pose = 'stand', t = 0, body, look = 'villager', mood = 'calm', hold }) {
+function drawHuman({ x, y, size = 1, yaw = 0, pose = 'stand', t = 0, body, look = 'villager', mood = 'calm', hold, adjust }) {
   ctx = drawingContext;
   // Unknown names fall back to a default, so a typo never stops the film.
-  const L = LOOKS[look] || LOOKS.villager;
+  const L = (typeof look === 'object' && look) || LOOKS[look] || LOOKS.villager;
   const B = BODIES[body || L.body] || BODIES.adult;
   const turn = ((((yaw + 180) % 360) + 360) % 360) - 180;
   const P = { ...basePose(), ...(POSES[pose] || POSES.stand)(t, B) };
@@ -670,10 +688,28 @@ function drawHuman({ x, y, size = 1, yaw = 0, pose = 'stand', t = 0, body, look 
   if (hold && P.handR !== 'pray') P.handR = 'fist';
   const S = buildSkeleton(B, P, t);
   const c = Math.cos(rad(turn)), s = Math.sin(rad(turn));
-  const proj = (p) => [p[0] * c + p[2] * s, p[1]];
+  // 'dragged' is a hand or foot moved in the scene editor.
+  const proj = (p) => [p[0] * c + p[2] * s + (p.dragged ? p.dragged[0] : 0), p[1] + (p.dragged ? p.dragged[1] : 0)];
   const depth = (p) => -p[0] * s + p[2] * c;
   const headYaw = turn + P.headTurn, head = proj(S.head);
   const prop = hold && ((w) => drawProp(hold, w, B, s, t));
+
+  // A reclining figure lies head to the left, with x, y at its feet.
+  let frame = ctx.getTransform().translate(x, y);
+  if (pose === 'recline') frame = frame.rotate(-80);
+  frame = frame.scale(size);
+  const joints = { handL: [S.arms[0], 'wrist', 'elbow'], handR: [S.arms[1], 'wrist', 'elbow'], footL: [S.legs[0], 'ankle', 'knee'], footR: [S.legs[1], 'ankle', 'knee'] };
+  const density = pixelDensity(), inverse = frame.inverse(), placed = {};
+  Object.entries(joints).forEach(([name, [limb, end, mid]]) => {
+    const move = adjust && adjust[name];
+    if (move) {
+      const local = [(inverse.a * move[0] + inverse.c * move[1]) * density, (inverse.b * move[0] + inverse.d * move[1]) * density];
+      limb[end].dragged = local;
+      limb[mid].dragged = [local[0] / 2, local[1] / 2];
+    }
+    const [px, py] = proj(limb[end]);
+    placed[name] = [(frame.a * px + frame.c * py + frame.e) / density, (frame.b * px + frame.d * py + frame.f) / density];
+  });
 
   const layers = [];
   const add = (z, fn) => layers.push([z, fn]);
@@ -693,8 +729,7 @@ function drawHuman({ x, y, size = 1, yaw = 0, pose = 'stand', t = 0, body, look 
   if (L.style === 'sari') add(c > 0 ? -900 : 2, () => drawDrape(-1, L.bottom, L.trim, B, S, proj, t));
 
   ctx.save();
-  ctx.translate(x, y);
-  ctx.scale(size, size);
+  ctx.setTransform(frame);
   if (L.aura) {
     const tall = B.torso + B.thigh + B.shin;
     const g = ctx.createRadialGradient(0, -tall * 0.6, 0, 0, -tall * 0.6, tall * 0.8);
@@ -704,7 +739,8 @@ function drawHuman({ x, y, size = 1, yaw = 0, pose = 'stand', t = 0, body, look 
     ctx.fillRect(-tall, -tall * 1.6, tall * 2, tall * 2);
   }
   ctx.fillStyle = 'rgba(0,0,0,.3)';
-  ctx.fill(oval(0, 8, B.hips * 2, 20));
+  // No ground shadow for a figure that is lying down.
+  if (Math.abs(frame.b) < Math.abs(frame.a) * 0.3) ctx.fill(oval(0, 8, B.hips * 2, 20));
   if (pose === 'sit') part(poly([[-95, -B.shin], [95, -B.shin], [80, 0], [-80, 0]]), '#5a4634', -95, 95);
   layers.sort((a, b) => a[0] - b[0]).forEach(([, fn]) => fn());
   if (pose === 'chakra') {
@@ -712,6 +748,7 @@ function drawHuman({ x, y, size = 1, yaw = 0, pose = 'stand', t = 0, body, look 
     chakra(w[0], w[1] - B.arm * 2.9, B.arm * 1.9, t);
   }
   ctx.restore();
+  return placed;
 }
 
 window.drawHuman = drawHuman;

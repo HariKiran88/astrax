@@ -3,6 +3,7 @@ import { Box, Braces, ChevronLeft, ChevronRight, Copy, Download, FileJson, GripV
 import { clearAssets, deleteProject, downloadModel, generateSketch, listAssets, listBundledVoices, listElevenLabsVoices, listProjects, loadProject, planStory, refineFilm, refineSketch, saveProject, searchModels, synthesizeElevenLabsNarration, synthesizeNarration, translateNarration, type Asset, type BundledVoice, type Candidate, type ElevenLabsVoice, type FilmExportSettings, type FilmPlan } from "../lib/api";
 import { buildFilmBundle, makeFilmArtifact, parseFilmReply, readFilmBundle } from "../lib/filmArtifact";
 import { TextEditor } from "./TextEditor";
+import { SceneEditor } from "./SceneEditor";
 import HUMAN_RIG_PROMPT from "../../../shared/human-rig-prompt.txt?raw";
 
 type Model = { url: string; clip: string; camera: string; clips?: string[] };
@@ -28,6 +29,14 @@ const FREE_ELEVENLABS_VOICES: ElevenLabsVoice[] = [
     labels: { style: "deep narration", accent: "english", gender: "male" },
   },
 ];
+
+const SKILL_PROMPT = [
+  "CHARACTERS: use the astrax-characters skill, only for scenes that show people or deities.",
+  "For those scenes, read its SKILL.md and using-characters.md once. For any character the drawHuman cast does not cover (for example extra arms, an animal head or new ornaments), read only the matching part files and draw it in the same style.",
+  "Write scenery-only scenes (landscapes, skies, objects) without reading the skill and without any character code. If no scene has characters, do not use the skill at all.",
+  "If a scene needs the skill and you do not have it, reply only with: SKILL NOT FOUND",
+  "",
+].join("\n");
 
 function makeSceneDraft(index: number, title = `Scene ${index + 1}`): FilmPlan["scenes"][number] {
   return {
@@ -148,6 +157,12 @@ export function StoryFilm() {
   const [storyDialogOpen, setStoryDialogOpen] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [draggedScene, setDraggedScene] = useState<number | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [skillPrompt, setSkillPrompt] = useState(() => localStorage.getItem("astrax-skill-prompt") === "yes");
+  const chooseSkillPrompt = (withSkill: boolean) => {
+    localStorage.setItem("astrax-skill-prompt", withSkill ? "yes" : "no");
+    setSkillPrompt(withSkill);
+  };
   const [playbackSecond, setPlaybackSecond] = useState(0);
   useEffect(() => { listAssets().then((r) => setAssets(r.assets)).catch(() => undefined); }, []);
   useEffect(() => { listProjects().then((r) => setProjects(r.projects)).catch(() => undefined); }, []);
@@ -846,7 +861,7 @@ export function StoryFilm() {
       "NON-NEGOTIABLE PROJECT RULES:",
       "1. Return exactly one valid Astrax project JSON object. Keep format=\"astrax-film-project\", version=1, projectName, name, story, plan, slots, and exportSettings.",
       "2. plan.scenes[] and slots[] must have the exact same length. Every slot must have a complete code string for its scene, with status=\"Generated\"; use model only for a deliberately selected 3D asset.",
-      "3. Use 3-12 scenes. Each scene needs title, summary, direction, duration 2-60 seconds, transition fade/dissolve/cut, dialogue array, and claudePrompt. Keep story order and visual continuity.",
+      "3. Use 3-12 scenes. Each scene needs title, summary, direction, duration 2-60 seconds, transition fade/dissolve/cut and a dialogue array. Set claudePrompt to \"\" in every scene. Keep story order and visual continuity.",
       "4. Every new scene slot uses p5.js 2.4 global mode: function setup() and function draw(), createCanvas(960, 640) 2D, no imports, no preload(), no external images/files, no noLoop(), and no p5.brush calls.",
       "5. First code line is exactly: const STUDIO_LOOP_SECONDS = <scene duration>; Drive animation from (millis() / 1000) % STUDIO_LOOP_SECONDS.",
       "6. The first rendered frame MUST be visibly composed and non-black. Never fade in from black, wait for a timer before drawing, return early without drawing, initialize subjects offscreen, or render a uniform/blank first frame.",
@@ -858,15 +873,17 @@ export function StoryFilm() {
       "12. The code string must escape newlines and quotes as valid JSON. Do not return JavaScript outside the slots.code strings, TODOs, placeholders, ellipses, progress notes, comments promising future work, or malformed/unclosed code.",
       "13. Preserve exportSettings. Respect arbitrary aspect ratios by composing the important action in the central safe area; Astrax crops/zooms during preview and export.",
       "14. dialogue.text stays in English for subtitles. If a scene needs Hindi or Telugu commentary, add narration: {\"hindi\":[translated line for every dialogue item],\"telugu\":[translated line for every dialogue item]}. Never translate English dialogue itself or feed English words to an Indian-language voice.",
+      "15. Keep scenes editable in Astrax's scene editor: draw every person with drawHuman, giving each individual their own look name passed as a string (look: 'indra', never the HUMAN_LOOKS object). Draw each object or background element in its own unindented top-level function with a clear name, such as function shesha(). draw() only calls these, with no shapes drawn directly in it.",
       "",
-      HUMAN_RIG_PROMPT,
+      skillPrompt ? SKILL_PROMPT : HUMAN_RIG_PROMPT,
       "AVAILABLE 3D CATALOG (optional; use direct URL only when it is clearly better than 2D):",
       catalog || "(none)",
       assetBlock(),
       "",
       "CURRENT ASTRAX PROJECT TEMPLATE/PROJECT JSON:",
       "```json",
-      JSON.stringify(artifact, null, 2),
+      // claudePrompt is left empty: echoing it back for every scene wastes much of the reply.
+      JSON.stringify(artifact, (key, value) => (key === "claudePrompt" ? "" : value), 2),
       "```",
       "",
       "FINAL OUTPUT:",
@@ -1134,7 +1151,9 @@ export function StoryFilm() {
     setBusy(`Generating scene ${sel + 1} with the free models…`); setError("");
     rememberFilm(`generated scene ${sel + 1}`);
     try {
-      const r = await generateSketch(scene.claudePrompt.split("REPLY FORMAT")[0].replace("{{ASSETS}}", "") + "Reply with only the code in a single javascript code block.");
+      const brief = scene.claudePrompt
+        || `${makeSceneDraft(sel).claudePrompt}\n\nSCENE: ${scene.title}. ${scene.summary} ${scene.direction} It lasts ${scene.duration} seconds.\n`;
+      const r = await generateSketch(brief.split("REPLY FORMAT")[0].replace("{{ASSETS}}", "") + "Reply with only the code in a single javascript code block.");
       patchSlot(sel, { code: r.code, status: `Auto (${r.provider ?? "model"})`, model: undefined });
       setView("canvas");
       await runScene({ code: r.code, status: "" });
@@ -1591,6 +1610,19 @@ export function StoryFilm() {
           </button>
           {filmHistory.length > 0 && <small>{filmHistory.length} version{filmHistory.length === 1 ? "" : "s"} available</small>}
         </div>
+        <fieldset className="film-lib">
+          <legend><strong>Claude prompt type</strong></legend>
+          <label style={{ display: "block" }}>
+            <input type="radio" name="prompt-type" checked={!skillPrompt} onChange={() => chooseSkillPrompt(false)} /> Normal prompt (no setup)
+          </label>
+          <label style={{ display: "block" }}>
+            <input type="radio" name="prompt-type" checked={skillPrompt} onChange={() => chooseSkillPrompt(true)} /> With the Astrax skill (better characters)
+          </label>
+          <small>
+            The skill must first be uploaded to Claude, or to another AI that supports skills.{" "}
+            <a href="/astrax-characters-skill.zip" download>Download the skill</a>. Not uploaded? Use the normal prompt.
+          </small>
+        </fieldset>
         <div className="film-actions">
           <button className="button primary" disabled={!story.trim() || !!busy} onClick={split}>Split into scenes</button>
           <button className="button secondary" onClick={() => setStory(SAMPLE)}>Sample story</button>
@@ -1867,6 +1899,21 @@ export function StoryFilm() {
                 "--film-ratio": exportSettings.width / exportSettings.height,
               } as CSSProperties}>
                 <iframe ref={frame} src="/preview.html?v=3" title="film preview" sandbox="allow-scripts" />
+                {slot?.code && !exporting && (
+                  <button className="button primary compact" style={{ position: "absolute", top: 8, left: 8, zIndex: 5 }} onClick={() => setEditing(true)}>Inspect & edit</button>
+                )}
+                {editing && slot?.code && (
+                  <SceneEditor
+                    code={slot.code}
+                    onClose={() => setEditing(false)}
+                    onSave={(code) => {
+                      rememberFilm(`edited scene ${sel + 1}`);
+                      patchSlot(sel, { code, status: "Edited" });
+                      setEditing(false);
+                      void runScene({ ...slot, code });
+                    }}
+                  />
+                )}
                 <div className="film-fade" style={{ opacity: fade }} />
                 {caption && <div className={`film-caption subtitle-${exportSettings.subtitlePosition}`} style={{
                   "--subtitle-scale": exportSettings.subtitleSize / 100,

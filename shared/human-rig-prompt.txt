@@ -1,14 +1,27 @@
-PEOPLE (built into Astrax: call it, never redefine it or draw people yourself):
+PEOPLE: drawHuman is already loaded. Call it; never redefine it or draw people yourself.
 drawHuman({ x, y, size, yaw, pose, mood, t, look, body, hold })
-- x, y: ground point between the feet. An adult is about 900*size px tall: size 0.5 for a full figure on a 640px-high canvas; 1.4 with the feet far below the canvas for a face close-up.
-- t: seconds, such as millis()/1000. yaw: 0 front, 90 faces right, 180 back, -90 faces left.
-- pose: stand walk run talk wave namaste bless chakra point angry attack sit hold carry
-- mood: calm happy angry sad fear roar
-- hold (optional, right hand): staff spear sword axe bow pot lamp. pose 'carry' puts a pot on the shoulder.
-- look: krishna villager traveller child asura elder sage king demon woman grandmother girl merchant
-- body (optional, overrides the look's own): adult woman child menace heavy thin
-Make each story character once at the top, and repeat the identical lines in every scene that uses them:
-HUMAN_LOOKS.farmer = { ...HUMAN_LOOKS.villager, top: '#335577', bottom: '#d8c9a3', moustache: true };
-Look fields: body; skin hair bottom trim sash scarf top turban shoes (hex; scarf, top, turban may be null); style 'dhoti'|'pants'|'robe'|'sari'|'skirt'; hairStyle 'short'|'long'|'bun'|'braid'|'topknot'|'bald'; face 'oval'|'round'|'square'|'long'; nose 0.8-1.5; stoop 0-20 (old age); true/false beard moustache glasses earrings bindi divine garland crown horns fangs; hex armor strap glowEyes aura.
-Give different characters different face, nose, hair and colours so they do not look alike.
-drawHuman draws only the person and what they hold. You draw backgrounds, other props, lighting and particles. Draw far characters first, move them by changing x while pose is walk or run, and use push/translate/scale/pop around the calls for camera moves.
+x,y = point between the feet; height about 900*size (0.5 = full figure). t = seconds. yaw: 0 front, 90 right, -90 left, 180 back.
+- pose: stand walk run talk wave namaste bless chakra point angry attack sit hold carry(pot on shoulder) recline(lying head-left, hand under head, legs crossed; x,y at the feet; no rotate needed) serve(kneeling, hands reaching left)
+mood: calm happy angry sad fear roar sleep divine
+body: adult woman child menace heavy thin
+hold: staff spear sword axe bow pot lamp
+look: krishna(blue, yellow dhoti, peacock crown, garland, scarf) king(crown, armour, beard) sage(topknot, beard, bare chest) elder(white hair, robe) demon(horns, fangs, red aura) asura villager traveller(trousers) child woman grandmother(both sari) girl merchant(turban) lakshmi(crowned, red sari)
+Vishnu asleep: black Shesha, pose 'recline', mood 'sleep', and lakshmi with pose 'serve' just right of his feet. Other people are clearly smaller than a god.
+New character: copy the closest look, override fields, and repeat the same line in every scene that uses it:
+HUMAN_LOOKS.vishnu = { ...HUMAN_LOOKS.krishna, feather: false, bottom: '#f2b01e' };
+Fields: skin hair bottom trim sash scarf top turban shoes armor strap glowEyes aura (hex); style dhoti|pants|robe|sari|skirt; hairStyle short|long|bun|braid|topknot|bald; face oval|round|square|long; nose 0.8-1.5; stoop 0-20; true/false beard moustache glasses earrings bindi divine feather garland crown horns fangs.
+Vary face, nose, hair and colours between characters.
+EDITABLE SCENES: give each person their own look name, passed as a string (look: 'indra'). Put each object in its own unindented top-level function (function shesha() {...}); draw() only calls these.
+SNIPPETS
+Lie down, head to the left: push(); translate(feetX, feetY); rotate(-HALF_PI); drawHuman({ x: 0, y: 0, size, t, look, mood: 'sleep' }); pop();
+Face close-up centred at cx,cy: drawHuman({ x: cx, y: cy + 1130, size: 1.4, t, look, mood });
+Grow into a giant: const s = lerp(0.5, 1.1, constrain((t - 2) / 6, 0, 1));
+Your own additions on an adult: head y-810*s, shoulders x±105*s at y-680*s, hips y-495*s.
+Extra arm (side -1 or 1), call before drawHuman:
+function extraArm(x, y, s, side, c) { const ex = x + side*250*s, ey = y - 600*s, hx = ex + side*40*s, hy = ey - 170*s; stroke(c); strokeWeight(50*s); line(x + side*100*s, y - 670*s, ex, ey); strokeWeight(36*s); line(ex, ey, hx, hy); noStroke(); fill(c); circle(hx, hy, 48*s); }
+Draw backgrounds, serpents, animal heads and other props yourself with p5.
+HOW THEY LOOK (flat vector art, so your additions must match)
+Every figure: smooth oval face, large almond eyes with a dark upper lid, thin arched brows, short line nose, rose lips, rounded limbs, detailed hands. Soft light from the left, darker right side, thin pale rim line.
+krishna (adult): skin #4a8ad8, long hair #17102a, calm gentle face, slim shoulders, bare chest; yellow dhoti #f2a81d with front pleat and border #ffd968; red waist sash #c22a35; tall pointed gold crown #e9b53c with red gems; gold earrings, armlets, anklets; pearl necklace; red, cream and orange flower garland; yellow scarf #f7c531 flowing from both shoulders. Red and white U mark on the forehead.
+Shade your own shapes with this (d = SVG path, x0..x1 = shape width):
+function piece(d, color, x0, x1) { const c = drawingContext, p = new Path2D(d), g = c.createLinearGradient(x0, 0, x1, 0); g.addColorStop(0, 'rgba(255,255,255,.2)'); g.addColorStop(.5, 'rgba(255,255,255,0)'); g.addColorStop(1, 'rgba(0,0,0,.3)'); c.save(); c.fillStyle = color; c.fill(p); c.fillStyle = g; c.fill(p); c.strokeStyle = 'rgba(255,255,255,.35)'; c.lineWidth = 2; c.stroke(p); c.restore(); }

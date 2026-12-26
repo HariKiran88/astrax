@@ -39,6 +39,15 @@ application never hotlinks them. Each included image records its source, creator
 retrieval date in `public/assets/ASSETS.md`. Exported projects include the runtime library,
 references, and provenance file.
 
+## Characters, scene editor and Claude prompts
+
+- `drawHuman()` (`frontend/public/runtime/human-rig.js`) draws reusable characters from any angle, with
+  poses (including `recline` and `serve`), moods, clothing and props.
+- **Inspect & edit** on a scene preview selects characters and named scene functions, then moves,
+  resizes or removes them. Character hands and feet can be dragged. Edits are stored in the scene code.
+- The Claude prompt has two forms: a normal one, and a shorter one for users who uploaded
+  `astrax-characters-skill.zip` (built by `scripts/build_claude_skill.py`) to their AI.
+
 ## Project structure
 
 ```text
