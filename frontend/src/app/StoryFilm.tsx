@@ -4,6 +4,7 @@ import { clearAssets, deleteProject, downloadModel, generateSketch, listAssets, 
 import { buildFilmBundle, makeFilmArtifact, parseFilmReply, readFilmBundle } from "../lib/filmArtifact";
 import { TextEditor } from "./TextEditor";
 import { SceneEditor } from "./SceneEditor";
+import { applyEdits, baseCode, readEdits } from "../lib/sceneEdits";
 import HUMAN_RIG_PROMPT from "../../../shared/human-rig-prompt.txt?raw";
 
 type Model = { url: string; clip: string; camera: string; clips?: string[] };
@@ -819,25 +820,41 @@ export function StoryFilm() {
         assets.map((a) => `- id ${a.id}: "${a.name}" | clips: ${a.clips.join(", ") || "none (static)"} | size ${a.size.join("x") || "?"} | ${a.rigged ? "rigged" : "not rigged"}`).join("\n")
       : "3D ASSET LIBRARY: empty.";
 
-  const copyPrompt = () => {
-    if (!scene || !plan) return;
-    const request = `Create or replace only scene ${sel + 1}, "${scene.title}", while preserving every unrelated project field and scene. ${scene.summary}`;
-    void navigator.clipboard.writeText(filmPrompt(request))
-      .then(() => setProgress(`Copied the full project prompt with a focused request for scene ${sel + 1}.`))
-      .catch((error) => setError((error as Error).message));
+  // Only the selected scene is sent, so the prompt stays small. The reply imports into that scene.
+  const scenePrompt = (change: string) => {
+    if (!scene) return "";
+    const code = slot?.code ? baseCode(slot.code) : "";
+    // A new scene reuses the looks defined elsewhere, so characters stay the same.
+    const cast = code ? [] : [...new Set(slots.flatMap((other) => other.code.match(/^HUMAN_LOOKS\.\w+\s*=.*$/gm) ?? []))];
+    return [
+      code
+        ? `Change one scene of my animated film. Change requested: ${change} Keep everything else as it is.`
+        : `Write one scene of my animated film. ${change}`.trim(),
+      `SCENE ${sel + 1}: ${scene.title}. ${scene.summary} ${scene.direction}`,
+      `${scene.duration} seconds, p5.js 2.4 global mode with setup() and draw(), createCanvas(960, 640), first line const STUDIO_LOOP_SECONDS = ${scene.duration}; no imports or external files, no text on the canvas, visible from the first frame.`,
+      "Keep it editable: every person is a drawHuman call with their own look name as a string, every object has its own unindented top-level function, and draw() only calls them.",
+      "",
+      skillPrompt ? SKILL_PROMPT : HUMAN_RIG_PROMPT,
+      ...(cast.length ? ["Use these existing characters:", ...cast, ""] : []),
+      ...(code ? ["CURRENT CODE:", "```javascript", code, "```", ""] : []),
+      `Reply with the line === SCENE ${sel + 1} === followed by the complete code in one javascript code block, and nothing else.`,
+    ].join("\n");
   };
+
+  const copyScene = async (change: string) => {
+    try {
+      await navigator.clipboard.writeText(scenePrompt(change));
+      setError("");
+      setProgress(`Copied the prompt for scene ${sel + 1} only. Paste Claude's reply with "Paste scene reply".`);
+    } catch (e) { setError((e as Error).message); }
+  };
+
+  const copyPrompt = () => void copyScene(refineText.trim());
 
   const copySceneRefinePrompt = async () => {
     if (!scene || !slot?.code) { setError("This scene has no code yet. Generate or paste code before refining it."); return; }
     if (!refineText.trim()) { setError("Type what you want changed in this scene first (for example: make the waves bigger)."); return; }
-    try {
-      await navigator.clipboard.writeText(filmPrompt(
-        `Refine only scene ${sel + 1}, "${scene.title}": ${refineText.trim()}. `
-        + "Preserve every unrelated scene, subtitle, setting, visual design, timing, and project field.",
-      ));
-      setError("");
-      setProgress("Complete project refine prompt copied. Paste it into Claude, then import the returned project JSON.");
-    } catch (e) { setError((e as Error).message); }
+    await copyScene(refineText.trim());
   };
 
   const filmPrompt = (request?: string) => {
@@ -974,7 +991,8 @@ export function StoryFilm() {
 
     for (const [index, code] of parsed.codeByScene) {
       if (index >= nextScenes.length) continue;
-      nextSlots[index] = { code, status: "Imported AI code", model: undefined };
+      // Keep the moves made in the scene editor when new code replaces the scene.
+      nextSlots[index] = { code: applyEdits(code, readEdits(nextSlots[index]?.code ?? "")), status: "Imported AI code", model: undefined };
       applied += 1;
     }
 
@@ -1140,9 +1158,15 @@ export function StoryFilm() {
       const fenced = text.match(/```(?:javascript|js)?\s*\n([\s\S]*?)```/);
       const code = fenced ? fenced[1].trim() : text;
       if (!/function\s+draw/.test(code)) throw new Error("Clipboard doesn't look like p5 code (no draw() found).");
-      patchSlot(sel, { code, status: "Code ready", model: undefined });
+      // The "=== SCENE n ===" line wins over the selection, in case another scene was clicked meanwhile.
+      const target = Number(text.match(/===\s*SCENE\s+(\d+)\s*===/i)?.[1] ?? sel + 1) - 1;
+      if (target < 0 || target >= slots.length) throw new Error(`The reply is for scene ${target + 1}, which this film does not have.`);
+      const merged = applyEdits(code, readEdits(slots[target].code));
+      rememberFilm(`pasted code for scene ${target + 1}`);
+      patchSlot(target, { code: merged, status: "Code ready", model: undefined });
+      setSel(target);
       setError(""); setView("canvas");
-      await runScene({ code, status: "" });
+      await runScene({ code: merged, status: "" }, plan?.scenes[target]?.duration);
     } catch (e) { setError((e as Error).message); }
   };
 
@@ -2127,8 +2151,8 @@ export function StoryFilm() {
                     <button className="icon-button" title="Copy a detailed Claude code-refine prompt" aria-label="Copy Claude code-refine prompt" disabled={!!busy} onClick={copySceneRefinePrompt}><Copy size={16} /></button>
                   </div>
                   <button className="button primary compact" title="Generate this scene with the configured AI models" disabled={!!busy || playing} onClick={autoGenerate}><WandSparkles size={15} /> Generate</button>
-                  <button className="button secondary compact" title="Copy a complete Claude project prompt focused on this scene" onClick={copyPrompt}><Copy size={14} /> Copy project prompt</button>
-                  <button className="button secondary compact" title="Import an older single-scene code or model reply" onClick={paste}><Upload size={14} /> Paste legacy reply</button>
+                  <button className="button secondary compact" title="Copy a Claude prompt for this scene only" onClick={copyPrompt}><Copy size={14} /> Copy scene prompt</button>
+                  <button className="button secondary compact" title="Paste Claude's reply for one scene" onClick={paste}><Upload size={14} /> Paste scene reply</button>
                   </div>
                 </details>
 
