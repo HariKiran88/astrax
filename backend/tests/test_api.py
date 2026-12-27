@@ -1251,3 +1251,10 @@ def test_manual_film_refine_prompt_and_import_round_trip():
     imported = client.post("/api/story/import", json={"text": reply})
     assert imported.status_code == 200 and imported.json()["scenes"][0]["claudePrompt"]
     assert client.post("/api/story/import", json={"text": "no json here"}).status_code == 422
+
+
+def test_film_import_keeps_every_scene_and_long_durations():
+    scenes = [{"title": f"S{i}", "summary": "s", "duration": 146, "dialogue": []} for i in range(20)]
+    imported = client.post("/api/story/import", json={"text": json.dumps({"title": "T", "scenes": scenes})}).json()
+    assert len(imported["scenes"]) == 20
+    assert imported["scenes"][-1]["duration"] == 146

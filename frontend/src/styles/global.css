@@ -340,6 +340,7 @@ kbd { border: 1px solid #d9d4c9; border-bottom-width: 2px; padding: 1px 5px; bor
 .film-activity summary{cursor:pointer;color:#4f463e;font-weight:600}
 .film-activity div{padding-top:5px}
 .film-error-banner{margin-bottom:10px;padding:10px 12px;border:1px solid #d99b8e;border-radius:8px;background:#fff1ed}
+.film-warning-banner{margin-bottom:10px;padding:10px 12px;border:1px solid #d9bf7a;border-radius:8px;background:#fff8e6;color:#7a5b12;font-size:13px}
 .film-undo-row{display:flex;align-items:center;gap:8px;margin:8px 0;color:#766f66;font-size:12px}
 .film-preview-error{position:absolute;z-index:3;left:7%;right:7%;top:12%;padding:16px;border:1px solid #d99b8e;border-radius:10px;background:rgba(255,244,240,.97);color:#7d2e25;box-shadow:0 8px 24px rgba(60,30,20,.18)}
 .film-preview-error pre{max-height:120px;overflow:auto;white-space:pre-wrap;font:12px/1.4 monospace}

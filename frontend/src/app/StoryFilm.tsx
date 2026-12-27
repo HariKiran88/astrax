@@ -366,7 +366,7 @@ export function StoryFilm() {
   const SETTINGS_HINT =
     "Edit this film scene's settings and return ONLY the updated JSON in one ```json block. Keep the same keys. " +
     "dialogue is the subtitle script: a list of {\"t\": start-second, \"duration\": optional-visible-seconds, \"text\": line}. Without duration, a line stays until the next one starts. " +
-    "Every t must be increasing and less than duration (2 to 60 whole seconds). transition is fade, dissolve or cut. " +
+    "Every t must be increasing and less than duration (whole seconds, any length). transition is fade, dissolve or cut. " +
     "Subtitles should narrate the full scene (setting, action, emotion, story meaning). Voice pacing: each line at most 14 words, spoken at about 2.5 words per second; " +
     "the next t must be >= this t + words/2.5 + 0.4 so the voice never overlaps, and duration should cover all speech plus about 1 second (shorten lines rather than overrun). " +
     "Change only what my request needs.\n\nMY REQUEST: ";
@@ -390,7 +390,7 @@ export function StoryFilm() {
       const end = raw.lastIndexOf("}");
       if (start < 0 || end <= start) throw new Error("The clipboard has no JSON settings. Copy the AI's JSON reply first.");
       const data = JSON.parse(raw.slice(start, end + 1));
-      const duration = Math.min(60, Math.max(2, Math.round(Number(data.duration ?? scene.duration)) || scene.duration));
+      const duration = Math.max(1, Math.round(Number(data.duration ?? scene.duration)) || scene.duration);
       if (data.dialogue !== undefined && !Array.isArray(data.dialogue)) throw new Error("dialogue must be a list of {t, text} lines.");
       const dialogue = (data.dialogue ?? scene.dialogue)
         .filter((line: { text?: unknown }) => line && typeof line.text === "string" && line.text.trim())
@@ -441,11 +441,6 @@ export function StoryFilm() {
     const pacedScenes = plan.scenes
       .map((scene, index) => ({ index, paced: !all && index !== sel ? null : paceScene(scene) }))
       .filter((item): item is { index: number; paced: NonNullable<ReturnType<typeof paceScene>> } => Boolean(item.paced));
-    const tooLong = pacedScenes.find((item) => item.paced.duration > 60);
-    if (tooLong) {
-      setError(`Scene ${tooLong.index + 1} needs ${tooLong.paced.duration}s for the current narration. Shorten its lines before auto-pacing; the editor limit is 60s.`);
-      return;
-    }
     rememberFilm(all ? "auto-paced all scenes" : `auto-paced scene ${sel + 1}`);
     let changed = 0;
     pacedScenes.forEach(({ index, paced }) => { patchScene(index, paced); changed++; });
@@ -455,7 +450,7 @@ export function StoryFilm() {
 
   const commitDuration = (value: number) => {
     if (!scene) return;
-    const next = Math.min(60, Math.max(2, Math.round(value) || scene.duration));
+    const next = Math.max(1, Math.round(value) || scene.duration);
     if (next === scene.duration) return;
     rememberFilm(`scene ${sel + 1} duration ${scene.duration}s → ${next}s`);
     const ratio = next / scene.duration;
@@ -493,7 +488,7 @@ export function StoryFilm() {
     try {
       const next = JSON.parse(sceneDraft);
       if (!next || typeof next !== "object" || Array.isArray(next)) throw new Error("Scene JSON must be one object.");
-      const duration = Math.min(60, Math.max(2, Math.round(Number(next.duration) || scene.duration)));
+      const duration = Math.max(1, Math.round(Number(next.duration) || scene.duration));
       const dialogue = Array.isArray(next.dialogue)
         ? next.dialogue.filter((line: { text?: unknown }) => line && typeof line.text === "string")
             .map((line: { t?: unknown; duration?: unknown; text: string }) => {
@@ -863,7 +858,7 @@ export function StoryFilm() {
       : makeProjectTemplate(story, exportSettings);
     const currentPlan = plan
       ? `This is an existing project. Preserve every unrelated field and scene. Replace or complete only missing code unless the request explicitly asks for a broader change.`
-      : "This is a new project. Split the original story into 3-12 consecutive scenes, write each complete scene plan, and generate complete animation code for every scene.";
+      : "This is a new project. Split the original story into as many consecutive scenes as it needs, write each complete scene plan, and generate complete animation code for every scene.";
     const catalog = (plan?.catalog ?? []).map((c) => `- catalog:${c.id}: ${c.label} -> ${c.url}`).join("\n");
     return [
       "You are Astrax's lead film director and creative-coding engineer. Turn the story below into one complete Astrax film project.",
@@ -878,7 +873,7 @@ export function StoryFilm() {
       "NON-NEGOTIABLE PROJECT RULES:",
       "1. Return exactly one valid Astrax project JSON object. Keep format=\"astrax-film-project\", version=1, projectName, name, story, plan, slots, and exportSettings.",
       "2. plan.scenes[] and slots[] must have the exact same length. Every slot must have a complete code string for its scene, with status=\"Generated\"; use model only for a deliberately selected 3D asset.",
-      "3. Use 3-12 scenes. Each scene needs title, summary, direction, duration 2-60 seconds, transition fade/dissolve/cut and a dialogue array. Set claudePrompt to \"\" in every scene. Keep story order and visual continuity.",
+      "3. Use as many scenes as the story or request needs. Each scene needs title, summary, direction, duration in seconds (any length), transition fade/dissolve/cut and a dialogue array. Set claudePrompt to \"\" in every scene. Keep story order and visual continuity.",
       "4. Every new scene slot uses p5.js 2.4 global mode: function setup() and function draw(), createCanvas(960, 640) 2D, no imports, no preload(), no external images/files, no noLoop(), and no p5.brush calls.",
       "5. First code line is exactly: const STUDIO_LOOP_SECONDS = <scene duration>; Drive animation from (millis() / 1000) % STUDIO_LOOP_SECONDS.",
       "6. The first rendered frame MUST be visibly composed and non-black. Never fade in from black, wait for a timer before drawing, return early without drawing, initialize subjects offscreen, or render a uniform/blank first frame.",
@@ -931,7 +926,7 @@ export function StoryFilm() {
       setSel(0);
       setError("");
       setShowArtifact(false);
-      setProjectMessage(`Imported ${parsed.artifact.plan.scenes.length} scenes from the project artifact.`);
+      setProjectMessage([`Imported ${parsed.artifact.plan.scenes.length} scenes from the project artifact.`, ...parsed.artifact.warnings ?? []].join(" Warning: "));
       return;
     }
     if (!plan) throw new Error("Create or import a film project before pasting scene replies.");
@@ -942,9 +937,6 @@ export function StoryFilm() {
       ...parsed.modelByScene.keys(),
       ...parsed.settings.map((item) => item.index),
     );
-    if (highestIndex >= 12) {
-      throw new Error("A film project can contain at most 12 scenes. Check the scene numbers in the pasted reply.");
-    }
     if (highestIndex < 0 && !parsed.settings.length) {
       throw new Error("No project JSON, scene code, model selection, or settings JSON was found.");
     }
@@ -961,7 +953,7 @@ export function StoryFilm() {
     for (const { index, settings } of parsed.settings) {
       const current = nextScenes[index];
       if (!current) continue;
-      const duration = Math.min(60, Math.max(2, Math.round(Number(settings.duration) || current.duration)));
+      const duration = Math.max(1, Math.round(Number(settings.duration) || current.duration));
       const dialogueInput = Array.isArray(settings.dialogue) ? settings.dialogue : current.dialogue;
       const dialogue = dialogueInput
         .filter((line) => line && typeof line.text === "string" && line.text.trim())
@@ -1712,6 +1704,12 @@ export function StoryFilm() {
 
       <section className="film-main">
         {error && <div className="film-error film-error-banner" role="alert"><strong>Operation failed:</strong> {error}</div>}
+        {plan && (plan.scenes.length > 12 || plan.scenes.some((item) => item.duration > 60)) && (
+          <div className="film-warning-banner" role="status">
+            <strong>Warning:</strong> this is a long film ({plan.scenes.length} scenes, {Math.round(plan.scenes.reduce((sum, item) => sum + item.duration, 0))}s).
+            Everything still works, but export runs in real time and needs more memory, and AI replies may get cut off.
+          </div>
+        )}
         {busy && (
           <div className="film-busy" role="status">
             <div className="film-progress-track"><div className="film-progress-bar" /></div>
@@ -2008,7 +2006,7 @@ export function StoryFilm() {
                   <input className="film-title" value={scene.title} onChange={(e) => patchScene(sel, { title: e.target.value })} />
                   </label>
                   <label>Duration
-                    <div className="duration-input"><input key={`${sel}-${scene.duration}`} type="number" min={2} max={60} defaultValue={scene.duration}
+                    <div className="duration-input"><input key={`${sel}-${scene.duration}`} type="number" min={1} defaultValue={scene.duration}
                     onBlur={(e) => commitDuration(Number(e.target.value))}
                     onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()} /><span>s</span></div>
                   </label>

@@ -1,6 +1,7 @@
 """Story-to-film helpers: scene splitting, Claude hand-off prompts, and the story-mode switch."""
 
 import json
+import math
 import re
 from contextvars import ContextVar
 
@@ -12,18 +13,18 @@ STORY_MODE: ContextVar[bool] = ContextVar("studio_story_mode", default=False)
 NARRATION_TRANSLATION_MODE: ContextVar[bool] = ContextVar("studio_narration_translation_mode", default=False)
 
 STORY_SYSTEM = (
-    "You are a film editor. Split the user's storyline into consecutive animated scenes: 3-6 for a short story, up to 12 for a long one "
-    "(merge minor beats; never exceed 12). Output ONLY one JSON object: "
+    "You are a film editor. Split the user's storyline into consecutive animated scenes: as many as the story needs, "
+    "with no maximum. Output ONLY one JSON object: "
     '{"title":"short title","scenes":[{"title":"scene name","summary":"one or two sentences of exactly what happens '
     'and what is on screen (setting, characters, action, mood, time of day)","duration":8,'
     '"dialogue":[{"t":1.0,"duration":2.0,"text":"subtitle line"}],"transition":"fade|dissolve|cut"}]}. '
-    "duration is 5-12 seconds. dialogue is the complete narration and spoken script for the scene, not occasional "
+    "duration is usually 5-12 seconds, longer when the narration or the request needs it. dialogue is the complete narration and spoken script for the scene, not occasional "
     "captions: explain the setting, visible action, character emotion, important transitions and story meaning in "
     "natural sequential lines with t = the second each line appears. Cover the entire scene from beginning to end "
     "with as many lines as needed; use [] only when a scene genuinely has nothing to narrate. Keep the story order and continuity of "
     "characters and look. Pacing for a voice narrator: each line is at most 14 words (one spoken sentence), spoken at about 2.5 words "
     "per second, and lines are spaced so one finishes before the next t (t of next line >= t + words/2.5 + 0.4). "
-    "Choose duration so all the narration fits with about 1 second spare; keep duration 6-12 and trim words rather than overrun. No markdown."
+    "Choose duration so all the narration fits with about 1 second spare. No markdown."
 )
 
 _TRANSITIONS = {"fade", "dissolve", "cut"}
@@ -69,9 +70,12 @@ def narration_translation_task(prompt: str) -> str:
 def _scene(raw: dict, index: int) -> dict:
     duration = raw.get("duration")
     try:
-        duration = min(12.0, max(4.0, float(duration)))
+        duration = float(duration)
     except (TypeError, ValueError):
         duration = 8.0
+    if not math.isfinite(duration) or duration <= 0:
+        duration = 8.0
+    duration = max(1.0, duration)
     dialogue = []
     for line in raw.get("dialogue") or []:
         if isinstance(line, dict) and str(line.get("text") or "").strip():
@@ -86,12 +90,12 @@ def _scene(raw: dict, index: int) -> dict:
     model_id = str(raw.get("model") or "").lower()
     search = [str(s).strip()[:60] for s in (raw.get("search") or []) if str(s).strip()][:2]
     return {
-        "direction": str(raw.get("direction") or "")[:400],
+        "direction": str(raw.get("direction") or ""),
         "search": search,
         "model": ({"id": model_id, "label": MODEL_CATALOG[model_id][0], "url": MODEL_CATALOG[model_id][1]}
                   if model_id in MODEL_CATALOG else None),
         "title": str(raw.get("title") or f"Scene {index + 1}")[:80],
-        "summary": str(raw.get("summary") or "")[:600],
+        "summary": str(raw.get("summary") or ""),
         "duration": round(duration, 1),
         "dialogue": sorted(dialogue, key=lambda item: item["t"]),
         "transition": transition if transition in _TRANSITIONS else "fade",
@@ -104,7 +108,7 @@ def normalize_story(raw: str) -> dict:
     if start < 0:
         raise ValueError("No JSON story returned.")
     data, _ = json.JSONDecoder().raw_decode(text[start:])
-    scenes = [_scene(item, i) for i, item in enumerate(data.get("scenes") or []) if isinstance(item, dict)][:12]
+    scenes = [_scene(item, i) for i, item in enumerate(data.get("scenes") or []) if isinstance(item, dict)]
     if not scenes:
         raise ValueError("The story has no scenes.")
     return {"title": str(data.get("title") or "Untitled film")[:80], "scenes": scenes}
@@ -113,10 +117,10 @@ def normalize_story(raw: str) -> dict:
 def fallback_story(story: str) -> dict:
     paragraphs = [p.strip() for p in re.split(r"\n\s*\n", story.strip()) if p.strip()]
     if len(paragraphs) >= 3:
-        groups = [[p] for p in paragraphs[:12]]
+        groups = [[p] for p in paragraphs]
     else:
         sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", story.strip()) if s.strip()]
-        groups = [sentences[i : i + 2] for i in range(0, len(sentences), 2)][:12] or [[story.strip() or "A scene"]]
+        groups = [sentences[i : i + 2] for i in range(0, len(sentences), 2)] or [[story.strip() or "A scene"]]
     return {
         "title": "Untitled film",
         "scenes": [

@@ -4,13 +4,13 @@ from pydantic import BaseModel, Field, field_validator
 
 
 class GenerateRequest(BaseModel):
-    prompt: str = Field(min_length=1, max_length=12000)
+    prompt: str = Field(min_length=1)
 
 
 class RefineRequest(BaseModel):
-    prompt: str = Field(min_length=1, max_length=3000)
-    code: str = Field(min_length=1, max_length=30000)
-    feedback: str = Field(min_length=1, max_length=3000)
+    prompt: str = Field(min_length=1)
+    code: str = Field(min_length=1)
+    feedback: str = Field(min_length=1)
     repair: bool = False
 
 
@@ -24,7 +24,7 @@ class SketchResult(BaseModel):
 
 
 class ScenePlanRequest(BaseModel):
-    prompt: str = Field(min_length=1, max_length=3000)
+    prompt: str = Field(min_length=1)
 
 
 class ModelFindRequest(BaseModel):
@@ -46,31 +46,31 @@ class StoryRequest(BaseModel):
 
 
 class StoryImportRequest(BaseModel):
-    text: str = Field(min_length=2, max_length=400000)
+    text: str = Field(min_length=2)
 
 
 class VoiceSynthesisRequest(BaseModel):
     voice: Literal["english", "hindi", "telugu"]
-    text: str = Field(min_length=1, max_length=1200)
+    text: str = Field(min_length=1)
     rate: float = Field(default=1.0, ge=0.6, le=1.6)
     style: Literal["documentary", "cinematic", "intense"] = "cinematic"
 
 
 class ElevenLabsSynthesisRequest(BaseModel):
     voiceId: str = Field(min_length=1, max_length=100)
-    text: str = Field(min_length=1, max_length=5000)
+    text: str = Field(min_length=1)
     style: Literal["documentary", "cinematic", "intense"] = "cinematic"
 
 
 class NarrationTranslationRequest(BaseModel):
     language: Literal["hindi", "telugu"]
-    lines: list[str] = Field(min_length=1, max_length=100)
+    lines: list[str] = Field(min_length=1)
 
 
 class StoryRefineRequest(BaseModel):
     story: str = Field(min_length=1)
     plan: dict
-    instruction: str = Field(min_length=1, max_length=3000)
+    instruction: str = Field(min_length=1)
 
 
 class FilmExportSettings(BaseModel):
@@ -148,7 +148,7 @@ class SceneGraph(BaseModel):
     title: str = Field(min_length=1, max_length=300)
     width: int = Field(default=960, ge=64, le=8192)
     height: int = Field(default=640, ge=64, le=8192)
-    layers: list[SceneLayer] = Field(min_length=1, max_length=200)
+    layers: list[SceneLayer] = Field(min_length=1)
     timeline: SceneTimeline
     references: list[str] = Field(default_factory=list)
 

@@ -23,7 +23,6 @@ TEMPLATES = {
 }
 SHAPES = {"rect", "ellipse", "circle", "poly", "path", "line", "text", "emoji"}
 GENERATORS.add("image")
-_MAX_ITEMS = 70
 _IMAGE_STYLE = "painterly digital illustration, rich atmospheric lighting, no people, no text, wide cinematic background"
 _SPEC_MARKER = "const SCENE_SPEC = "
 
@@ -178,7 +177,7 @@ def sanitize_spec(spec: dict) -> dict:
     if not isinstance(scene, list):
         raise ValueError('The scene JSON needs a "scene" array.')
     items = []
-    for item in scene[:_MAX_ITEMS]:
+    for item in scene:
         if not isinstance(item, dict):
             continue
         if "gen" in item:

@@ -78,8 +78,8 @@ def normalize_ai_scene_plan(raw: str, prompt: str) -> dict:
         duration = round(float(plan["duration"]), 2)
     except (KeyError, TypeError, ValueError) as exc:
         raise ValueError("The planner response needs a numeric duration.") from exc
-    if not 2 <= duration <= 30:
-        raise ValueError("The planned duration must be between 2 and 30 seconds.")
+    if not 0 < duration < float("inf"):
+        raise ValueError("The planned duration must be a positive number of seconds.")
 
     if not isinstance(plan.get("assets"), list) or not all(isinstance(asset, str) for asset in plan["assets"]):
         raise ValueError("The planner response needs an assets list of strings.")

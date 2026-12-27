@@ -118,8 +118,6 @@ def synthesize(
     cleaned = text.strip()
     if not cleaned:
         raise VoiceError("Narration text cannot be empty.")
-    if len(cleaned) > 1200:
-        raise VoiceError("Narration lines are limited to 1200 characters.")
     profile = STYLES.get(style)
     if profile is None:
         raise VoiceError("Unknown narration style.")

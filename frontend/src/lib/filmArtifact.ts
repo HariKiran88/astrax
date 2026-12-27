@@ -7,6 +7,7 @@ export type FilmArtifact = FilmProject & {
   version: 1;
   projectName: string;
   exportSettings: FilmExportSettings;
+  warnings?: string[];
 };
 
 export type SceneSettingsUpdate = {
@@ -100,11 +101,11 @@ function normalizeArtifact(value: Record<string, unknown>): FilmArtifact | undef
   const planInput = record(project.plan);
   if (!planInput || !Array.isArray(planInput.scenes) || !planInput.scenes.length) return undefined;
   if (!Array.isArray(project.slots) || typeof project.story !== "string") return undefined;
-  if (planInput.scenes.length > 12) {
-    throw new Error("The film project has more than 12 scenes.");
-  }
+  const warnings = Array.isArray(project.warnings)
+    ? project.warnings.filter((warning): warning is string => typeof warning === "string")
+    : [];
   if (project.slots.length !== planInput.scenes.length) {
-    throw new Error("The film project must contain exactly one slot for every scene.");
+    warnings.push(`The file has ${planInput.scenes.length} scenes but ${project.slots.length} code slots; scenes without one need code.`);
   }
 
   const scenes = planInput.scenes.map((item, index) => {
@@ -112,11 +113,13 @@ function normalizeArtifact(value: Record<string, unknown>): FilmArtifact | undef
     if (!scene || !Array.isArray(scene.dialogue)) {
       throw new Error(`Scene ${index + 1} in the film artifact is invalid.`);
     }
-    const rawDuration = Number(scene.duration);
-    if (!Number.isFinite(rawDuration) || rawDuration < 2 || rawDuration > 60) {
-      throw new Error(`Scene ${index + 1} has an invalid duration.`);
+    // parseFloat also accepts values such as "46s".
+    let rawDuration = parseFloat(String(scene.duration));
+    if (!Number.isFinite(rawDuration) || rawDuration <= 0) {
+      warnings.push(`Scene ${index + 1} had no usable duration (${JSON.stringify(scene.duration) ?? "missing"}), so it was set to 8s.`);
+      rawDuration = 8;
     }
-    const duration = Math.round(rawDuration);
+    const duration = Math.max(1, Math.round(rawDuration));
     const dialogue = scene.dialogue.map((item, lineIndex) => {
       const line = record(item);
       if (!line || typeof line.text !== "string" || !Number.isFinite(Number(line.t))) {
@@ -204,6 +207,7 @@ function normalizeArtifact(value: Record<string, unknown>): FilmArtifact | undef
     },
     slots,
     exportSettings: normalizeExportSettings(project.exportSettings),
+    ...(warnings.length ? { warnings } : {}),
   };
 }
 
